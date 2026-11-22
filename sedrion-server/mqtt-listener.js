@@ -7,9 +7,9 @@ const BATTERY_TOPIC = 'sedrion/nodes/battery';
 const CMD_TOPIC = 'sedrion/nodes/cmd';
 
 // Which gateway field identifies a node in your `nodes` table?
-//   'node_id'  -> "NODE_03" (built from each board's DEVICE_ID; present on BOTH topics)
-//   'node_tag' -> "A1"      (only present on the data topic, so battery updates would not match)
-const ID_FIELD = 'node_id';
+//   'node_tag' -> "A1", "B2", "C3" (the label set in each node's firmware; the gateway now sends it on BOTH topics)
+//   'node_id'  -> "NODE_01"        (built from DEVICE_ID)
+const ID_FIELD = 'node_tag';
 
 // The gateway sends snake_case (node_id, tof_mm, ...). Older camelCase names still work.
 const pick = (d, ...keys) => {
@@ -81,11 +81,21 @@ client.on('error', (err) => console.error('MQTT error:', err));
 // Mode switch command: dashboard -> gateway -> field node.
 // The gateway reads "device_id" (or "node_id" like "NODE_03") and "mode".
 function publishModeCommand({ nodeId, deviceId, mode }) {
-  const payload = JSON.stringify({
-    device_id: deviceId || 0,
-    node_id: nodeId,
-    mode, // 'operational' or 'charging'
-  });
+  if (!['operational', 'charging'].includes(mode)) {
+    console.error(`publishModeCommand: invalid mode "${mode}"`);
+    return;
+  }
+  // The gateway needs the numeric device id. If only "NODE_03" is known, derive 3 from it.
+  let id = Number(deviceId) || 0;
+  if (!id && typeof nodeId === 'string') {
+    const m = nodeId.match(/^NODE_(\d+)$/i);
+    if (m) id = parseInt(m[1], 10);
+  }
+  if (!id) {
+    console.error(`publishModeCommand: cannot work out the device id for "${nodeId}"`);
+    return;
+  }
+  const payload = JSON.stringify({ device_id: id, node_id: nodeId, mode });
   client.publish(CMD_TOPIC, payload, { qos: 1 }, (err) => {
     if (err) console.error('Failed to publish mode command:', err);
     else console.log(`Published to ${CMD_TOPIC}:`, payload);
