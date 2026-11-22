@@ -1,134 +1,160 @@
 """
-SEDRION predictor - fits the saved SIMULATED-data model (models/sedrion_rf.joblib) into the existing pipeline.
+SEDRION predictor - hybrid model (physics estimate x Random Forest correction), real data only.
 
 Per node:
-  1. If models/node_<id>.pkl exists (trained on REAL logs by train_model.py) -> use it (your original 5 features).
-  2. Otherwise -> bootstrap model trained on simulated data (3 inputs: minutes since emptied, TOF cm, rain ADC).
-Result is written to the predictions table in HOURS, keyed by site so db.getLatestPredictionForSite() finds it.
+  1. Find when the site was last cleared (the current cycle starts there).
+  2. Measure the fill rate from the recent ToF readings.
+  3. physics_hours = (tof_now - FULL_MM) / fill_rate, then multiply by the RF correction.
+  If models/sedrion_hybrid.joblib does not exist yet (or was trained with different settings),
+  it falls back to physics only and labels the output that way. No simulated data is used anywhere.
+
+One prediction per SITE is written to the predictions table (the soonest-to-fill node wins).
 
 Run once:   python predict.py          Run forever (every 5 min):   python predict.py --loop
+Set DATABASE_URL first (end it with ?sslmode=require).
 """
-import os, sys, time
+import os
+import sys
+import time
+import warnings
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import joblib
-import psycopg2
-from pathlib import Path
 
-DATABASE_URL = os.environ.get(
-    "DATABASE_URL",
-    "postgresql://postgres.qjtujrfmzhquvynytunp:Rainheel070712@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres?sslmode=require"
-)
+import features as F
 
-MODELS_DIR = Path(__file__).resolve().parent / "models"   # the "models" folder next to this file
-BOOTSTRAP_MODEL = MODELS_DIR / "sedrion_rf.joblib"
+warnings.filterwarnings("ignore", message="pandas only supports SQLAlchemy")
+
+MODEL_PATH = Path(__file__).resolve().parent / "models" / "sedrion_hybrid.joblib"
 LOOP_EVERY_MIN = 5
-RAIN_IS_INVERTED = True      # True  = dry reads HIGH, wet reads LOW (YL-83 as simulated).  False = the opposite.
-RAIN_MAX = 4095              # 12-bit ADC
-FULL_CM = 5.0                # bucket counts as FULL at <= 5 cm  (simulation assumes empty = 31 cm)
-BOOT_FEATURES = ["time_minutes", "tof_distance_cm", "rain_sensor_adc"]
+STALE_MIN = max(10.0, 3 * F.SAMPLE_INTERVAL_S / 60.0)   # newest reading older than this = node offline
 
 
-# ---------- database helpers ----------
-def get_recent_readings(conn, node_id, limit=10):
-    return pd.read_sql(
-        "SELECT * FROM sensor_readings WHERE node_id = %(node_id)s ORDER BY time DESC LIMIT %(limit)s",
-        conn, params={"node_id": node_id, "limit": limit})
+# ---------------------------------------------------------------- pure logic (no database)
+def predict_hours(recent, cycle_start, model):
+    """recent: DataFrame with `time` (tz-aware) and `tof_mm`, sorted, covering at least the last
+    LONG_MIN minutes of this cycle. Returns (hours, note) or (None, reason)."""
+    if recent.empty:
+        return None, "no valid readings"
+    t_h = ((recent["time"] - cycle_start).dt.total_seconds() / 3600.0).to_numpy()
+    tof_s = F.smooth_tof(recent["tof_mm"].to_numpy())
+    i = len(recent) - 1
+
+    if tof_s[i] <= F.FULL_MM:
+        return 0.0, "already full"
+    r = F.feature_row(t_h, tof_s, i)
+    if r is None:
+        return None, "not enough recent readings to measure a fill rate yet"
+    if np.isnan(r["physics_hours"]):
+        return F.MAX_HOURS, f"no fill in progress (rate {r['rate_short']:.1f} mm/h)"
+
+    hours = r["physics_hours"]
+    if model is not None:
+        X = pd.DataFrame([[r[f] for f in F.FEATURES]], columns=F.FEATURES)
+        ratio = float(np.clip(model.predict(X)[0], *F.RATIO_CLIP))
+        hours *= ratio
+    return float(np.clip(hours, 0.0, F.MAX_HOURS)), f"rate {r['rate_short']:.1f} mm/h, {r['pct_full'] * 100:.0f}% full"
 
 
+def load_model():
+    """Returns (model or None, label)."""
+    if not MODEL_PATH.exists():
+        return None, "physics only (no trained model yet)"
+    bundle = joblib.load(MODEL_PATH)
+    if bundle.get("config") != F.config_snapshot():
+        print("WARNING: features.py settings changed since the model was trained -> retrain with "
+              "train_model.py. Using physics only for now.")
+        return None, "physics only (model out of date, retrain)"
+    return bundle["model"], "hybrid (physics x RF)"
+
+
+# ---------------------------------------------------------------- database helpers
 def get_site_id(conn, node_id):
     r = pd.read_sql("SELECT site_id FROM nodes WHERE node_id = %(n)s", conn, params={"n": node_id})
-    return None if r.empty else int(r.iloc[0]["site_id"])
+    if r.empty or pd.isna(r.iloc[0]["site_id"]):
+        return None
+    return int(r.iloc[0]["site_id"])
 
 
 def get_last_clear_time(conn, site_id, now):
-    """maintenance_events is keyed by SITE (see db.insertClearEvent), not node."""
+    """maintenance_events is keyed by SITE (see db.insertClearEvent)."""
     r = pd.read_sql(
         "SELECT cleared_at FROM maintenance_events WHERE site_id = %(s)s AND cleared_at <= %(now)s "
         "ORDER BY cleared_at DESC LIMIT 1", conn, params={"s": site_id, "now": now})
-    return None if r.empty else r.iloc[0]["cleared_at"]
+    return None if r.empty else pd.to_datetime(r.iloc[0]["cleared_at"], utc=True)
 
 
-def get_first_reading_time(conn, node_id):
-    r = pd.read_sql("SELECT MIN(time) AS t FROM sensor_readings WHERE node_id = %(n)s", conn, params={"n": node_id})
-    return r.iloc[0]["t"]
-
-
-# ---------- feature helpers ----------
-def calculate_rate_of_change(readings):
-    """mm/hour, positive = filling faster. Same as your original."""
-    if len(readings) < 2:
-        return 0
-    readings = readings.sort_values('time').reset_index(drop=True)
-    valid = readings[readings['tof_mm'] >= 0]
-    if len(valid) < 2:
-        return 0
-    hours = (valid['time'] - valid['time'].iloc[0]).dt.total_seconds() / 3600
-    slope, _ = np.polyfit(hours, valid['tof_mm'], 1)
-    return -slope
-
-def bootstrap_hours(model, minutes_since_clear, tof_mm_values, rain_values):
-    """Pure function (easy to test). tof in mm -> cm; rain -> ADC the model expects; minutes -> hours out."""
-    tof_cm = float(np.median(tof_mm_values)) / 10.0
-    if tof_cm <= FULL_CM:
-        return 0.0
-    EMPTY_CM = 20.7
-    tof_cm = FULL_CM + (tof_cm - FULL_CM) * ((31.0 - FULL_CM) / (EMPTY_CM - FULL_CM))
-    rain = float(np.median(rain_values))
-    adc = rain if RAIN_IS_INVERTED else RAIN_MAX - rain
-    X = pd.DataFrame([[minutes_since_clear, tof_cm, adc]], columns=BOOT_FEATURES)
-    return max(float(model.predict(X)[0]), 0.0) / 60.0
-
-
-# ---------- per-node prediction ----------
-def predict_for_node(conn, node_id, boot_model):
-    recent = get_recent_readings(conn, node_id, limit=10)
-    valid = recent[recent['tof_mm'] >= 0]                       # tof_mm == -1 means invalid reading
-    if valid.empty:
+def predict_node(conn, node_id, model):
+    latest = pd.read_sql(
+        "SELECT time FROM sensor_readings WHERE node_id = %(n)s AND tof_mm >= 0 ORDER BY time DESC LIMIT 1",
+        conn, params={"n": node_id})
+    if latest.empty:
         print(f"{node_id}: no valid readings yet")
-        return
+        return None, None
+    latest_time = pd.to_datetime(latest.iloc[0]["time"], utc=True)
+
+    # A node that stopped reporting must not keep producing fresh-looking predictions.
+    age_min = (pd.Timestamp.now(tz="UTC") - latest_time).total_seconds() / 60.0
+    if age_min > STALE_MIN:
+        print(f"{node_id}: last reading was {age_min:.0f} min ago (node offline?), skipping")
+        return None, None
+
     site_id = get_site_id(conn, node_id)
     if site_id is None:
         print(f"{node_id}: not registered to a site, skipping")
-        return
+        return None, None
 
-    latest = valid.iloc[0]                                      # newest valid (ORDER BY time DESC)
-    last_clear = get_last_clear_time(conn, site_id, latest['time'])
-    if last_clear is None:                                      # never cleared: assume bucket started empty
-        last_clear = get_first_reading_time(conn, node_id)
+    cycle_start = get_last_clear_time(conn, site_id, latest_time)
+    if cycle_start is None:                       # never cleared: assume it started empty at the first reading
+        first = pd.read_sql("SELECT MIN(time) AS t FROM sensor_readings WHERE node_id = %(n)s",
+                            conn, params={"n": node_id})
+        cycle_start = pd.to_datetime(first.iloc[0]["t"], utc=True)
         print(f"{node_id}: no clear event logged, counting from first reading")
-    since_clear = (latest['time'] - last_clear).total_seconds()
 
-    real_path = MODELS_DIR / f"node_{node_id}.pkl"
-    if real_path.exists():                                      # model trained on REAL logs
-        features = pd.DataFrame([{
-            'tof_mm': latest['tof_mm'], 'rain': latest['rain'],
-            'time_since_last_clear_hours': since_clear / 3600,
-            'hour_of_day': latest['time'].hour,
-            'tof_rate_of_change': calculate_rate_of_change(recent),
-        }])
-        hours = float(joblib.load(real_path).predict(features)[0])
-        source = "real-data model"
-    else:                                                       # bootstrap: simulated-data model
-        hours = bootstrap_hours(boot_model, since_clear / 60, valid.head(5)['tof_mm'], valid.head(5)['rain'])
-        source = "SIMULATED-data model"
+    window_start = max(cycle_start, latest_time - pd.Timedelta(minutes=2 * F.LONG_WIN))
+    recent = pd.read_sql(
+        "SELECT time, tof_mm FROM sensor_readings WHERE node_id = %(n)s AND time >= %(t0)s "
+        "AND tof_mm >= 0 ORDER BY time",
+        conn, params={"n": node_id, "t0": window_start.to_pydatetime()})
+    recent["time"] = pd.to_datetime(recent["time"], utc=True)
 
-    cur = conn.cursor()
-    cur.execute("INSERT INTO predictions (site_id, predicted_at, predicted_hours_remaining) "
-                "VALUES (%s, NOW(), %s)", (site_id, hours))
-    conn.commit()
-    print(f"{node_id} (site {site_id}): ~{hours:.1f} h until full  [{source}]")
+    hours, note = predict_hours(recent, cycle_start, model)
+    if hours is None:
+        print(f"{node_id}: {note}")
+        return None, None
+    return site_id, (hours, note)
 
 
 def run_once():
-    conn = psycopg2.connect(DATABASE_URL)
-    boot_model = joblib.load(BOOTSTRAP_MODEL)
-    for node_id in pd.read_sql("SELECT DISTINCT node_id FROM sensor_readings", conn)['node_id'].tolist():
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        sys.exit("DATABASE_URL is not set. Set it to your database URL (end it with ?sslmode=require).")
+    import psycopg2
+    conn = psycopg2.connect(url)
+    model, label = load_model()
+
+    node_ids = pd.read_sql("SELECT DISTINCT node_id FROM sensor_readings", conn)["node_id"].tolist()
+    per_site = {}
+    for node_id in node_ids:
         try:
-            predict_for_node(conn, node_id, boot_model)
+            site_id, res = predict_node(conn, node_id, model)
         except Exception as exc:
             conn.rollback()
             print(f"{node_id}: failed -> {exc}")
+            continue
+        if res is None:
+            continue
+        hours, note = res
+        print(f"{node_id} (site {site_id}): ~{hours:.2f} h until full  [{label}; {note}]")
+        per_site[site_id] = min(hours, per_site.get(site_id, hours))
+
+    cur = conn.cursor()
+    for site_id, hours in per_site.items():
+        cur.execute("INSERT INTO predictions (site_id, predicted_at, predicted_hours_remaining) "
+                    "VALUES (%s, NOW(), %s)", (site_id, hours))
+    conn.commit()
     conn.close()
 
 

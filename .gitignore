@@ -1,2 +1,3 @@
 
 *.sql
+!supabase/migrations/*.sql

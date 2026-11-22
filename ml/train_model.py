@@ -1,115 +1,269 @@
+"""
+SEDRION training - hybrid model (physics estimate x Random Forest correction), real data only.
+
+  physics_hours = (tof_now - FULL_MM) / fill_rate
+  RF learns     ratio = true_hours_until_full / physics_hours   (usually near 1)
+  prediction    = physics_hours * ratio
+
+Data used: sensor_readings + maintenance_events ("Mark as cleared" button).
+One CYCLE = from one clear to the next. A cycle only counts if the ToF reached FULL_MM in it.
+
+Honest evaluation: whole cycles are held out (never random rows), and the hybrid is compared
+against physics-only and a plain RF on raw hours.
+
+Run from CSV exports (no database needed):
+       python train_model.py --readings sensor_readings.csv --clears maintenance_events.csv --plots
+Run from the database (set DATABASE_URL first, see below):
+       python train_model.py            (add --plots to save predicted-vs-actual plots per cycle)
+
+Windows PowerShell:  $env:DATABASE_URL="postgresql://...?sslmode=require"
+Windows cmd:         set DATABASE_URL=postgresql://...?sslmode=require
+"""
 import os
+import sys
+import warnings
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import mean_absolute_error
 import joblib
-import psycopg2
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.model_selection import LeaveOneGroupOut, GroupKFold
 
-DATABASE_URL = os.environ.get(
-    "DATABASE_URL",
-    "postgresql://postgres.qjtujrfmzhquvynytunp:Rainheel070712@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres?sslmode=require"
-)
+import features as F
 
+warnings.filterwarnings("ignore", message="pandas only supports SQLAlchemy")
 
-def get_node_ids(conn):
-    return pd.read_sql("SELECT DISTINCT node_id FROM sensor_readings", conn)['node_id'].tolist()
+HERE = Path(__file__).resolve().parent
+MODELS_DIR = HERE / "models"
+REPORTS_DIR = HERE / "reports"
+MODEL_PATH = MODELS_DIR / "sedrion_hybrid.joblib"
 
-
-def compute_rolling_rate(readings, window=10):
-    """
-    For each reading, fit a trend line through up to `window` prior readings
-    (including itself) to get a smoothed rate of change in mm/hour.
-    Positive value = filling faster (distance decreasing).
-    Ignores invalid readings (tof_mm == -1).
-    """
-    readings = readings.sort_values('time').reset_index(drop=True)
-    rates = []
-
-    for i in range(len(readings)):
-        window_data = readings.iloc[max(0, i - window + 1): i + 1]
-        valid = window_data[window_data['tof_mm'] >= 0]
-
-        if len(valid) < 2:
-            rates.append(0)
-            continue
-
-        hours_elapsed = (valid['time'] - valid['time'].iloc[0]).dt.total_seconds() / 3600
-        slope, _ = np.polyfit(hours_elapsed, valid['tof_mm'], 1)
-        rates.append(-slope)
-
-    readings['tof_rate_of_change'] = rates
-    return readings
+INCLUDE_FIRST_CYCLE = True   # treat "first reading -> first clear" as a cycle (bucket assumed empty at start)
+MIN_CYCLES_FOR_CV = 4        # fewer completed cycles than this: skip the evaluation, just train
+BANDS = [0.0, 0.25, 0.5, 0.75, 1.0001]
+BAND_LABELS = ["0-25% full", "25-50% full", "50-75% full", "75-100% full"]
 
 
-def build_training_data(conn, node_id):
+def new_rf():
+    return RandomForestRegressor(n_estimators=300, min_samples_leaf=5, max_features=0.6,
+                                 random_state=0, n_jobs=-1)
+
+
+# ---------------------------------------------------------------- data
+def load_data():
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        sys.exit("DATABASE_URL is not set. Set it to your database URL (end it with ?sslmode=require).")
+    import psycopg2
+    conn = psycopg2.connect(url)
     readings = pd.read_sql(
-        "SELECT * FROM sensor_readings WHERE node_id = %(node_id)s ORDER BY time",
-        conn, params={"node_id": node_id}
-    )
-    clears = pd.read_sql(
-        "SELECT cleared_at FROM maintenance_events WHERE node_id = %(node_id)s ORDER BY cleared_at",
-        conn, params={"node_id": node_id}
-    )
-
-    if readings.empty:
-        return pd.DataFrame()
-
-    readings = compute_rolling_rate(readings, window=10)
-
-    rows = []
-    for _, reading in readings.iterrows():
-        future_clears = clears[clears['cleared_at'] > reading['time']]
-        if future_clears.empty:
-            continue
-
-        next_clear = future_clears.iloc[0]['cleared_at']
-        hours_until_full = (next_clear - reading['time']).total_seconds() / 3600
-
-        past_clears = clears[clears['cleared_at'] <= reading['time']]
-        last_clear = past_clears.iloc[-1]['cleared_at'] if not past_clears.empty else readings['time'].min()
-        time_since_last_clear = (reading['time'] - last_clear).total_seconds() / 3600
-
-        rows.append({
-            'tof_mm': reading['tof_mm'],
-            'rain': reading['rain'],
-            'time_since_last_clear_hours': time_since_last_clear,
-            'hour_of_day': reading['time'].hour,
-            'tof_rate_of_change': reading['tof_rate_of_change'],
-            'target_hours_until_full': hours_until_full,
-        })
-
-    return pd.DataFrame(rows)
-
-
-def train_for_node(conn, node_id):
-    df = build_training_data(conn, node_id)
-
-    if len(df) < 20:
-        print(f"Node {node_id}: not enough data yet ({len(df)} rows), skipping")
-        return
-
-    X = df.drop(columns=['target_hours_until_full'])
-    y = df['target_hours_until_full']
-
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-
-    model = RandomForestRegressor(n_estimators=200, random_state=42)
-    model.fit(X_train, y_train)
-
-    preds = model.predict(X_test)
-    mae = mean_absolute_error(y_test, preds)
-    print(f"Node {node_id}: trained on {len(df)} rows, MAE = {mae:.2f} hours")
-
-    joblib.dump(model, f"models/node_{node_id}.pkl")
-
-
-def main():
-    conn = psycopg2.connect(DATABASE_URL)
-    for node_id in get_node_ids(conn):
-        train_for_node(conn, node_id)
+        "SELECT time, node_id, site_id, tof_mm FROM sensor_readings WHERE tof_mm >= 0 ORDER BY time", conn)
+    clears = pd.read_sql("SELECT site_id, cleared_at FROM maintenance_events ORDER BY cleared_at", conn)
     conn.close()
+    return _clean(readings, clears)
+
+
+def load_csv(readings_path, clears_path):
+    """Same data as load_data(), from two exported CSV files.
+    readings CSV needs columns: time, node_id, site_id, tof_mm   (sensor_readings table)
+    clears   CSV needs columns: site_id, cleared_at              (maintenance_events table)"""
+    readings = pd.read_csv(readings_path)
+    clears = pd.read_csv(clears_path)
+    for name, df, need in (("readings", readings, {"time", "node_id", "site_id", "tof_mm"}),
+                           ("clears", clears, {"site_id", "cleared_at"})):
+        missing = need - set(df.columns)
+        if missing:
+            sys.exit(f"The {name} CSV is missing column(s): {sorted(missing)}. "
+                     f"Columns found: {list(df.columns)}")
+    return _clean(readings, clears)
+
+
+def _clean(readings, clears):
+    """Parse times (timestamps with no timezone are treated as UTC) and drop unusable rows."""
+    readings = readings.copy()
+    clears = clears.copy()
+    readings["time"] = pd.to_datetime(readings["time"], utc=True, errors="coerce")
+    clears["cleared_at"] = pd.to_datetime(clears["cleared_at"], utc=True, errors="coerce")
+    readings["tof_mm"] = pd.to_numeric(readings["tof_mm"], errors="coerce")
+    readings["site_id"] = pd.to_numeric(readings["site_id"], errors="coerce")
+    clears["site_id"] = pd.to_numeric(clears["site_id"], errors="coerce")
+    readings = readings.dropna(subset=["time", "tof_mm", "site_id", "node_id"])
+    readings = readings[readings["tof_mm"] >= 0]
+    clears = clears.dropna(subset=["cleared_at", "site_id"])
+    readings["site_id"] = readings["site_id"].astype(int)
+    clears["site_id"] = clears["site_id"].astype(int)
+    return readings.sort_values("time").reset_index(drop=True), clears.sort_values("cleared_at").reset_index(drop=True)
+
+
+def iter_cycles(node_df, clear_times):
+    """Yield (start, end, readings) for every COMPLETED cycle of one node."""
+    clear_times = sorted(clear_times)
+    if not clear_times:
+        return
+    first = node_df["time"].min()
+    starts = list(clear_times)
+    if INCLUDE_FIRST_CYCLE and first < clear_times[0]:
+        starts.insert(0, first)
+    for start in starts:
+        ends = [c for c in clear_times if c > start]
+        if not ends:
+            continue                      # no clear after this start -> cycle not finished yet
+        end = ends[0]
+        seg = node_df[(node_df["time"] >= start) & (node_df["time"] < end)]
+        if len(seg) >= F.MIN_POINTS:
+            yield start, end, seg
+
+
+def build_dataset(readings, clears):
+    frames = []
+    for node_id, node_df in readings.groupby("node_id"):
+        site_id = node_df["site_id"].iloc[-1]
+        clear_times = clears.loc[clears["site_id"] == site_id, "cleared_at"].tolist()
+        for start, end, seg in iter_cycles(node_df, clear_times):
+            cid = f"{node_id}@{start.strftime('%m-%d %H:%M')}"
+            t_full = F.hours_to_full(seg, start)
+            if t_full is None:
+                print(f"  skipped {cid}: ToF never reached FULL_MM ({F.FULL_MM} mm) before it was cleared")
+                continue
+            rows = F.cycle_features(seg, start)
+            if rows.empty:
+                print(f"  skipped {cid}: could not measure a fill rate")
+                continue
+            rows["true_hours"] = t_full - rows["time_since_clear_hours"]
+            rows = rows[(rows["true_hours"] > 0) & rows["physics_hours"].notna()].copy()
+            if rows.empty:
+                print(f"  skipped {cid}: no rows with debris actually entering")
+                continue
+            rows["ratio"] = (rows["true_hours"] / rows["physics_hours"]).clip(*F.RATIO_CLIP)
+            rows["cycle_id"] = cid
+            rows["node_id"] = node_id
+            rows["cycle_full_h"] = t_full
+            frames.append(rows)
+    if not frames:
+        return pd.DataFrame()
+    return pd.concat(frames, ignore_index=True)
+
+
+# ---------------------------------------------------------------- evaluation
+def cross_validate(df):
+    """Hold out whole cycles. Returns one row per test reading with all three predictions."""
+    X = df[F.FEATURES]
+    groups = df["cycle_id"]
+    n_cycles = groups.nunique()
+    splitter = LeaveOneGroupOut() if n_cycles <= 20 else GroupKFold(n_splits=5)
+
+    out = []
+    for tr, te in splitter.split(X, df["true_hours"], groups):
+        hybrid_rf = new_rf().fit(X.iloc[tr], df["ratio"].iloc[tr])
+        raw_rf = new_rf().fit(X.iloc[tr], df["true_hours"].iloc[tr])
+        test = df.iloc[te].copy()
+        ratio = np.clip(hybrid_rf.predict(X.iloc[te]), *F.RATIO_CLIP)
+        test["pred_physics"] = test["physics_hours"]
+        test["pred_rf_only"] = np.clip(raw_rf.predict(X.iloc[te]), 0, F.MAX_HOURS)
+        test["pred_hybrid"] = np.clip(test["physics_hours"] * ratio, 0, F.MAX_HOURS)
+        out.append(test)
+    return pd.concat(out, ignore_index=True)
+
+
+def report(cv):
+    methods = {"Physics only": "pred_physics", "RF only (raw hours)": "pred_rf_only", "HYBRID": "pred_hybrid"}
+    for col in methods.values():
+        cv[f"err_{col}"] = (cv[col] - cv["true_hours"]).abs()
+
+    print("\n=== MAE in HOURS on held-out cycles (lower is better) ===")
+    summary = pd.DataFrame({name: [cv[f"err_{col}"].mean()] for name, col in methods.items()},
+                           index=["All rows"])
+    cv["band"] = pd.cut(cv["pct_full"], BANDS, labels=BAND_LABELS, right=False)
+    for label in BAND_LABELS:
+        sub = cv[cv["band"] == label]
+        if len(sub):
+            summary.loc[label] = [sub[f"err_{col}"].mean() for col in methods.values()]
+    print(summary.round(3).to_string())
+
+    print("\n=== Per cycle (MAE in hours) ===")
+    per = cv.groupby("cycle_id").agg(
+        full_after_h=("cycle_full_h", "first"),
+        rows=("true_hours", "size"),
+        physics=("err_pred_physics", "mean"),
+        rf_only=("err_pred_rf_only", "mean"),
+        hybrid=("err_pred_hybrid", "mean"))
+    print(per.round(3).to_string())
+
+    REPORTS_DIR.mkdir(exist_ok=True)
+    summary.to_csv(REPORTS_DIR / "cv_summary.csv")
+    per.to_csv(REPORTS_DIR / "cv_per_cycle.csv")
+    cv.to_csv(REPORTS_DIR / "cv_rows.csv", index=False)
+    print(f"\nSaved tables to {REPORTS_DIR}")
+
+    best = summary.loc["All rows"].idxmin()
+    if best != "HYBRID":
+        print(f"NOTE: '{best}' beat the hybrid on these cycles. Report that honestly; it is a valid result.")
+
+
+def save_plots(cv):
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        print("matplotlib not installed, skipping plots (pip install matplotlib)")
+        return
+    out = REPORTS_DIR / "plots"
+    out.mkdir(parents=True, exist_ok=True)
+    for cid, g in cv.groupby("cycle_id"):
+        g = g.sort_values("time_since_clear_hours")
+        fig, ax = plt.subplots(figsize=(6, 4))
+        ax.plot(g["time_since_clear_hours"], g["true_hours"], "k-", lw=2, label="actual")
+        ax.plot(g["time_since_clear_hours"], g["pred_physics"], "--", label="physics only")
+        ax.plot(g["time_since_clear_hours"], g["pred_rf_only"], ":", label="RF only")
+        ax.plot(g["time_since_clear_hours"], g["pred_hybrid"], "-", label="hybrid")
+        ax.set_xlabel("hours since cleared")
+        ax.set_ylabel("hours until full")
+        ax.set_title(f"Cycle {cid}")
+        ax.legend()
+        fig.tight_layout()
+        safe = "".join(c if c.isalnum() else "_" for c in cid)
+        fig.savefig(out / f"cycle_{safe}.png", dpi=150)
+        plt.close(fig)
+    print(f"Saved plots to {out}")
+
+
+# ---------------------------------------------------------------- main
+def main():
+    print("Loading data...")
+    args = sys.argv[1:]
+    def arg(flag):
+        return args[args.index(flag) + 1] if flag in args and args.index(flag) + 1 < len(args) else None
+    if arg("--readings") or arg("--clears"):
+        if not (arg("--readings") and arg("--clears")):
+            sys.exit("CSV mode needs both:  --readings <file.csv> --clears <file.csv>")
+        readings, clears = load_csv(arg("--readings"), arg("--clears"))
+    else:
+        readings, clears = load_data()
+    print(f"  {len(readings)} readings, {len(clears)} clear events")
+
+    df = build_dataset(readings, clears)
+    if df.empty:
+        sys.exit("No usable cycles yet. You need readings plus 'Mark as cleared' events, and the ToF "
+                 f"must reach FULL_MM ({F.FULL_MM} mm) inside each cycle.")
+    n_cycles = df["cycle_id"].nunique()
+    print(f"  usable: {n_cycles} cycles, {len(df)} training rows")
+
+    if n_cycles >= MIN_CYCLES_FOR_CV:
+        cv = cross_validate(df)
+        report(cv)
+        if "--plots" in sys.argv:
+            save_plots(cv)
+    else:
+        print(f"Only {n_cycles} usable cycle(s): skipping evaluation (need {MIN_CYCLES_FOR_CV}+). "
+              "Training anyway so you can test the pipeline, but do NOT report any accuracy yet.")
+
+    final = new_rf().fit(df[F.FEATURES], df["ratio"])
+    MODELS_DIR.mkdir(exist_ok=True)
+    joblib.dump({"model": final, "features": F.FEATURES, "config": F.config_snapshot(),
+                 "trained_on": {"cycles": int(n_cycles), "rows": int(len(df))}}, MODEL_PATH)
+    print(f"\nSaved final model (trained on ALL cycles) to {MODEL_PATH}")
 
 
 if __name__ == "__main__":

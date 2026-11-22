@@ -153,8 +153,26 @@ async function getSiteIdForNode(nodeId) {
 }
 
 async function getNodesForSite(siteId) {
-  const result = await pool.query('SELECT * FROM nodes WHERE site_id = $1 ORDER BY node_id', [siteId]);
+  const result = await pool.query(
+    `SELECT n.*, c.tare_mm, c.tared_at, c.tared_by
+     FROM nodes n
+     LEFT JOIN node_calibrations c ON c.node_id = n.node_id
+     WHERE n.site_id = $1 ORDER BY n.node_id`, [siteId]);
   return result.rows;
+}
+
+async function tareNode(nodeId, taredBy) {
+  const latest = await pool.query(
+    `SELECT tof_mm FROM sensor_readings
+     WHERE node_id = $1 AND tof_mm >= 0 ORDER BY time DESC LIMIT 1`, [nodeId]);
+  if (!latest.rows.length) return null;
+  const result = await pool.query(
+    `INSERT INTO node_calibrations (node_id, tare_mm, tared_at, tared_by)
+     VALUES ($1, $2, NOW(), $3)
+     ON CONFLICT (node_id) DO UPDATE
+       SET tare_mm = EXCLUDED.tare_mm, tared_at = EXCLUDED.tared_at, tared_by = EXCLUDED.tared_by
+     RETURNING *`, [nodeId, latest.rows[0].tof_mm, taredBy]);
+  return result.rows[0];
 }
 
 async function setNodeMode(nodeId, mode) {
@@ -291,7 +309,7 @@ module.exports = {
   query, activateUser, setActivationCode, updateUserPassword,
   updateUserRole, getAllUsers, getUserByUsername, createUser,
   createSite, getAllSites, getSiteById, deleteSite, updateSiteImage,
-  createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite,
+  createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite, tareNode,
   setNodeMode, updateNodeTelemetry,
   insertReading, getLatestReadingForSite, getReadingHistoryForSite,
   insertClearEvent, getLastClearForSite,

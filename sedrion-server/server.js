@@ -441,6 +441,20 @@ async function start() {
       res.status(500).json({ error: 'Failed to fetch nodes' });
     }
   });
+
+  app.post('/api/nodes/:nodeId/tare', auth.requireAdmin, async (req, res) => {
+    try {
+      const node = await db.getNodeById(req.params.nodeId);
+      if (!node) return res.status(404).json({ error: 'Node not found' });
+      const calibration = await db.tareNode(node.node_id, req.session.user.username);
+      if (!calibration) return res.status(409).json({ error: 'No valid reading is available to tare.' });
+      res.json(calibration);
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to tare node' });
+    }
+  });
+
   app.delete('/api/sites/:siteId', auth.requireAdmin, async (req, res) => {
     try {
       const id = parseInt(req.params.siteId, 10);

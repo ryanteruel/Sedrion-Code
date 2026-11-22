@@ -289,6 +289,7 @@
         <p class="sl" id="st"></p>
         <dl>
           <dt>Distance to debris</dt><dd id="tof">–</dd>
+          <dt>Height since tare</dt><dd id="height">Not tared</dd>
           <dt>Rain</dt><dd id="rain">–</dd>
           <dt>Battery</dt><dd id="bat">–</dd>
           <dt>Signal</dt><dd id="rssi">–</dd>
@@ -415,6 +416,10 @@
       const latestMv = primaryNode?.battery_mv ?? l?.battery_mv ?? null;
 
       $('tof').textContent = l ? (ok ? l.tof_mm + ' mm' : 'No echo') : '–';
+      const sourceNode = l && d.nodes.find(n => n.node_id === l.node_id);
+      $('height').textContent = ok && sourceNode?.tare_mm != null
+        ? `${Math.max(0, Number(sourceNode.tare_mm) - Number(l.tof_mm))} mm`
+        : 'Not tared';
       $('rain').textContent = l ? (l.rain ? 'Raining' : 'Dry') : '–';
       $('bat').textContent = fmtBat(latestMv);
       $('rssi').textContent = l ? Math.round(l.rssi) + ' dBm' : '–';
@@ -430,6 +435,12 @@
                Switch to ${nextMode === 'charging' ? 'Charging' : 'Operational'}
              </button>`
           : '';
+        const tareBtn = me && me.role === 'admin'
+          ? `<button class="btn alt" style="font-size:.8rem;padding:.35rem .65rem" onclick="tareNode('${esc(n.node_id)}')">Tare at current reading</button>`
+          : '';
+        const relativeHeight = l && l.node_id === n.node_id && n.tare_mm != null
+          ? `${Math.max(0, Number(n.tare_mm) - Number(l.tof_mm))} mm since tare`
+          : n.tare_mm != null ? `Zero set at ${n.tare_mm} mm` : 'Not tared';
 
         return `
           <div class="node">
@@ -439,8 +450,9 @@
               <span class="badge ${isCharging ? 'chg' : 'op'}">${esc(n.mode || 'operational')}</span>
               ${l && l.node_id === n.node_id ? '<span class="ok"> (reporting)</span>' : ''}
               <div class="mute" style="font-size:.85rem;margin-top:.2rem">Battery: ${fmtBat(n.battery_mv)}</div>
+              <div class="mute" style="font-size:.85rem">Height: ${relativeHeight}</div>
             </div>
-            <div>${modeBtn}</div>
+            <div style="display:flex;gap:.4rem;flex-wrap:wrap">${modeBtn}${tareBtn}</div>
           </div>`;
       }).join('') || '<p class="mute">No nodes registered here yet.</p>';
 
@@ -458,6 +470,17 @@
         await j('/api/nodes/' + encodeURIComponent(nodeId) + '/mode', { mode });
         toast(`Switched Node ${nodeId} to ${mode.toUpperCase()}`);
         refresh();
+      } catch (x) {
+        toast(x.message);
+      }
+    }
+
+    async function tareNode(nodeId) {
+      if (!confirm(`Set Node ${nodeId}'s latest valid ToF reading as zero?`)) return;
+      try {
+        const calibration = await j('/api/nodes/' + encodeURIComponent(nodeId) + '/tare', {});
+        toast(`Node ${nodeId} tared at ${calibration.tare_mm} mm.`);
+        await refresh();
       } catch (x) {
         toast(x.message);
       }
