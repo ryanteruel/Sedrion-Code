@@ -18,8 +18,10 @@ const pick = (d, ...keys) => {
 };
 
 function getNodeId(d) {
+  // No fallback to node_id when identifying by tag: a message from an old gateway that has no tag
+  // must be ignored, not stored under a second name (NODE_01) for the same board.
   return ID_FIELD === 'node_tag'
-    ? pick(d, 'node_tag', 'nodeTag', 'node_id', 'nodeId')
+    ? pick(d, 'node_tag', 'nodeTag')
     : pick(d, 'node_id', 'nodeId', 'node_tag', 'nodeTag');
 }
 
@@ -38,7 +40,8 @@ client.on('message', async (topic, message) => {
     const d = JSON.parse(raw);
     const nodeId = getNodeId(d);
     if (!nodeId) {
-      console.warn('Dropped: no node id in message');
+      // Battery messages from the old gateway have no tag yet: skip them quietly until it is reflashed
+      if (topic !== BATTERY_TOPIC) console.warn('Dropped: no node tag in message');
       return;
     }
     const deviceId = pick(d, 'device_id', 'senderID', 'deviceId');
