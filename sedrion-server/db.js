@@ -36,6 +36,14 @@ async function getAllUsers() {
   return result.rows;
 }
 
+async function getNtfyTopics() {
+  const result = await pool.query(
+    `SELECT ntfy_topic FROM users
+     WHERE is_active = TRUE AND ntfy_topic IS NOT NULL AND ntfy_topic <> ''`
+  );
+  return result.rows.map(row => row.ntfy_topic);
+}
+
 async function getUserByUsername(username) {
   const result = await pool.query('SELECT * FROM users WHERE username = $1', [username]);
   return result.rows[0];
@@ -202,7 +210,7 @@ async function insertReading({ nodeId, deviceId = null, packetId, tofMm, rain, b
 
   if (!siteId) {
     console.error(`No site registered for node ${nodeId} — reading discarded`);
-    return;
+    return null;
   }
 
   try {
@@ -220,8 +228,10 @@ async function insertReading({ nodeId, deviceId = null, packetId, tofMm, rain, b
     });
 
     console.log(`Inserted reading for node ${nodeId} (site ${siteId}) | Bat: ${batteryMv ?? 'N/A'} mV`);
+    return siteId;
   } catch (err) {
     console.error('DB insert error:', err);
+    return null;
   }
 }
 
@@ -307,7 +317,7 @@ async function completeAssignment(assignmentId) {
 
 module.exports = {
   query, activateUser, setActivationCode, updateUserPassword,
-  updateUserRole, getAllUsers, getUserByUsername, createUser,
+  updateUserRole, getAllUsers, getNtfyTopics, getUserByUsername, createUser,
   createSite, getAllSites, getSiteById, deleteSite, updateSiteImage,
   createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite, tareNode,
   setNodeMode, updateNodeTelemetry,

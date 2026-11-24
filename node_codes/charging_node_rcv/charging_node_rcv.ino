@@ -6,6 +6,8 @@
 // Works on any ESP32 / ESP32-S3 board. Serial Monitor: 115200 baud.
 // ============================================================
 #include <WiFi.h>
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
 
@@ -14,6 +16,10 @@
 #define MSG_TELEMETRY    0x01
 #define MODE_CHARGING    1
 #define IDLE_NOTICE_MS   15000  // print "waiting" if nothing is heard for this long
+#define LCD_ADDRESS      0x27   // change to 0x3F if that is your LCD backpack address
+#define LCD_PAGE_MS      2000
+
+LiquidCrystal_I2C lcd(LCD_ADDRESS, 16, 2);
 
 // ---------- packet (MUST match the field node's TelemetryPacket) ----------
 struct __attribute__((packed)) TelemetryPacket {
@@ -36,6 +42,11 @@ QueueHandle_t rxQueue;
 uint32_t lastHeardAt = 0;
 uint16_t lastSender  = 0xFFFF;
 uint16_t lastPacket  = 0;
+TelemetryPacket latestPkt = {};
+uint8_t latestMac[6] = {};
+bool havePacket = false;
+uint32_t lastLcdPageAt = 0;
+uint8_t lcdPage = 0;
 
 // ---------- battery voltage -> percent (typical single-cell Li-ion / LiPo curve) ----------
 // Sorted from full to empty. Replace the values if your cell is different.
@@ -69,6 +80,64 @@ void printBar(uint8_t pct) {
   Serial.print(']');
 }
 
+void showLcdPage() {
+  lcd.clear();
+  if (!havePacket) {
+    lcd.setCursor(0, 0);
+    lcd.print("SEDRION RX");
+    lcd.setCursor(0, 1);
+    lcd.print("Waiting for node");
+    return;
+  }
+
+  char tag[9];
+  memcpy(tag, latestPkt.nodeTag, 8);
+  tag[8] = '\0';
+  const uint8_t pct = batteryPercent(latestPkt.batteryMV);
+
+  switch (lcdPage) {
+    case 0:
+      lcd.setCursor(0, 0);
+      lcd.print("Node "); lcd.print(tag); lcd.print(" ID:"); lcd.print(latestPkt.senderID);
+      lcd.setCursor(0, 1);
+      lcd.print("Packet: "); lcd.print(latestPkt.packetID);
+      break;
+    case 1:
+      lcd.setCursor(0, 0);
+      lcd.print("Mode: "); lcd.print(latestPkt.mode == MODE_CHARGING ? "CHARGING" : "OPERATIONAL");
+      lcd.setCursor(0, 1);
+      lcd.print("ToF: "); lcd.print(latestPkt.tofMM); lcd.print(" mm");
+      break;
+    case 2:
+      lcd.setCursor(0, 0);
+      lcd.print("Rain: "); lcd.print(latestPkt.rain); lcd.print("%");
+      lcd.setCursor(0, 1);
+      lcd.print("Battery: "); lcd.print(latestPkt.batteryMV / 1000.0, 2); lcd.print("V");
+      break;
+    case 3:
+      lcd.setCursor(0, 0);
+      lcd.print("Battery: "); lcd.print(latestPkt.batteryMV); lcd.print("mV");
+      lcd.setCursor(0, 1);
+      lcd.print("Charge: "); lcd.print(pct); lcd.print("%");
+      break;
+    default:
+      lcd.setCursor(0, 0);
+      lcd.print("MAC ");
+      for (int i = 0; i < 3; i++) {
+        if (i) lcd.print(':');
+        if (latestMac[i] < 16) lcd.print('0');
+        lcd.print(latestMac[i], HEX);
+      }
+      lcd.setCursor(0, 1);
+      for (int i = 3; i < 6; i++) {
+        if (i > 3) lcd.print(':');
+        if (latestMac[i] < 16) lcd.print('0');
+        lcd.print(latestMac[i], HEX);
+      }
+      break;
+  }
+}
+
 // ---------- ESP-NOW receive callback (runs in the WiFi task: just queue, print later) ----------
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
 void onDataRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
@@ -86,6 +155,11 @@ void onDataRecv(const uint8_t *mac, const uint8_t *data, int len) {
 void setup() {
   Serial.begin(115200);
   delay(1500);
+
+  Wire.begin(11, 12);  // SDA=11, SCL=12
+  lcd.init();
+  lcd.backlight();
+  showLcdPage();
 
   rxQueue = xQueueCreate(8, sizeof(RxItem));
 
@@ -117,6 +191,10 @@ void loop() {
     if (p.senderID == lastSender && p.packetID == lastPacket) return;
     lastSender = p.senderID;
     lastPacket = p.packetID;
+    latestPkt = p;
+    memcpy(latestMac, item.mac, sizeof(latestMac));
+    havePacket = true;
+    showLcdPage();
 
     char tag[9];
     memcpy(tag, p.nodeTag, 8);
@@ -137,5 +215,11 @@ void loop() {
   if (millis() - lastHeardAt > IDLE_NOTICE_MS) {
     Serial.println("(no charging-node packets heard - is the node in CHARGING mode?)");
     lastHeardAt = millis();
+  }
+
+  if (havePacket && millis() - lastLcdPageAt >= LCD_PAGE_MS) {
+    lastLcdPageAt = millis();
+    lcdPage = (lcdPage + 1) % 5;
+    showLcdPage();
   }
 }

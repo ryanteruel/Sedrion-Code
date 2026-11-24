@@ -1,5 +1,6 @@
 const mqtt = require('mqtt');
 const { insertReading, updateNodeTelemetry } = require('./db');
+const { notifyReading } = require('./ntfy');
 
 const client = mqtt.connect(process.env.MQTT_URL || 'mqtt://localhost:1883');
 const DATA_TOPIC = 'sedrion/nodes/data';
@@ -55,7 +56,7 @@ client.on('message', async (topic, message) => {
         console.warn('Dropped: invalid ToF or packet id');
         return;
       }
-      await insertReading({
+      const siteId = await insertReading({
         nodeId,
         deviceId,
         packetId,
@@ -64,6 +65,16 @@ client.on('message', async (topic, message) => {
         batteryMv,
         rssi: pick(d, 'rssi'),
       });
+      if (siteId) {
+        await notifyReading({
+          nodeId,
+          siteId,
+          tofMm,
+          rain: pick(d, 'rain') ?? 0,
+          batteryMv,
+          mode: pick(d, 'mode') || 'operational',
+        });
+      }
     } else if (topic === BATTERY_TOPIC) {
       // Use the mode the node actually reported (the gateway sends this on every packet)
       await updateNodeTelemetry({
