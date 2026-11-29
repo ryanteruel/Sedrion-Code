@@ -243,10 +243,12 @@ async function getLatestReadingForSite(siteId) {
   return result.rows[0];
 }
 
-async function getReadingHistoryForSite(siteId, limit = 100) {
+async function getReadingHistoryForSite(siteId, limit = 100, hours = null) {
+  const timeFilter = hours == null ? '' : ` AND time >= NOW() - ($3 * INTERVAL '1 hour')`;
+  const params = hours == null ? [siteId, limit] : [siteId, limit, hours];
   const result = await pool.query(
-    `SELECT * FROM sensor_readings WHERE site_id = $1 ORDER BY time DESC LIMIT $2`,
-    [siteId, limit]
+    `SELECT * FROM sensor_readings WHERE site_id = $1${timeFilter} ORDER BY time DESC LIMIT $2`,
+    params
   );
   return result.rows;
 }

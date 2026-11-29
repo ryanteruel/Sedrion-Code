@@ -345,8 +345,14 @@ async function start() {
     try {
       const id = parseInt(req.params.siteId, 10);
       if (isNaN(id)) return res.status(400).json({ error: 'Invalid site id' });
-      const limit = Math.min(parseInt(req.query.limit, 10) || 100, 1000);
-      const rows = await db.getReadingHistoryForSite(id, limit);
+      const hoursParam = req.query.hours;
+      const hours = hoursParam == null ? null : Number(hoursParam);
+      if (hours != null && ![24, 168, 720].includes(hours)) {
+        return res.status(400).json({ error: 'hours must be 24, 168, or 720' });
+      }
+      const requestedLimit = parseInt(req.query.limit, 10) || 100;
+      const limit = Math.min(requestedLimit, hours == null ? 1000 : 10000);
+      const rows = await db.getReadingHistoryForSite(id, limit, hours);
       res.json(rows.reverse());
     } catch (err) {
       console.error(err);

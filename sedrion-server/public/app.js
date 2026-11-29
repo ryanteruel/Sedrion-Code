@@ -38,10 +38,36 @@ const tone = p => p == null
       : { k: 'ok', w: 'Normal', c: 'var(--ok)' };
 
 const left = h => h == null
-  ? 'No prediction yet'
+  ? 'Needs more readings to predict'
   : h < 48
     ? h.toFixed(1) + ' hours left'
     : (h / 24).toFixed(1) + ' days left';
+
+function relativeTime(value) {
+  if (!value) return 'Unknown';
+  const timestamp = new Date(value).getTime();
+  if (!Number.isFinite(timestamp)) return 'Unknown';
+  const seconds = Math.round((timestamp - Date.now()) / 1000);
+  const formatter = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  const intervals = [
+    ['year', 31536000],
+    ['month', 2592000],
+    ['week', 604800],
+    ['day', 86400],
+    ['hour', 3600],
+    ['minute', 60]
+  ];
+  for (const [unit, size] of intervals) {
+    if (Math.abs(seconds) >= size) return formatter.format(Math.round(seconds / size), unit);
+  }
+  return formatter.format(seconds, 'second');
+}
+
+function isStale(value, maxAgeHours = 24) {
+  if (!value) return true;
+  const timestamp = new Date(value).getTime();
+  return !Number.isFinite(timestamp) || Date.now() - timestamp > maxAgeHours * 60 * 60 * 1000;
+}
 
 function toast(m) {
   const t = $('toast');

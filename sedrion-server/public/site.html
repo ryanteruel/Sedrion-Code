@@ -140,8 +140,57 @@
     }
     .hero {
       display: grid;
-      grid-template-columns: 150px 1fr;
+      grid-template-columns: 120px minmax(0, 1fr);
       gap: 1.6rem;
+      grid-column: 1 / -1;
+    }
+    .site-layout {
+      max-width: 1280px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.2fr) minmax(320px, .8fr);
+      align-items: start;
+      gap: 0 1.1rem;
+    }
+    .site-layout > .panel { min-width: 0; }
+    .site-layout > .panel.hero { grid-row: 1; }
+    .site-layout > .panel.chart-panel { grid-column: 1; grid-row: 2; }
+    .site-layout > .panel.nodes-panel { grid-column: 2; grid-row: 2; }
+    .site-layout > .panel.location-panel { grid-column: 1 / -1; grid-row: 3; }
+    .site-layout > .panel.acts { grid-column: 1 / -1; grid-row: 4; }
+    .site-layout > .panel.danger-zone { grid-row: 5; }
+    .detail-group { margin-top: .9rem; }
+    .detail-group h2 { font-size: .95rem; margin-bottom: .35rem; }
+    .detail-list {
+      display: grid;
+      grid-template-columns: minmax(120px, .8fr) minmax(0, 1.2fr);
+      gap: .35rem .8rem;
+    }
+    .detail-list dt { font-size: .92rem; }
+    .detail-list dd { min-width: 0; overflow-wrap: anywhere; }
+    .sensor-warning {
+      margin-top: .8rem;
+      padding: .7rem .8rem;
+      border-left: 4px solid var(--warn);
+      background: #fff7e6;
+      font-weight: 600;
+    }
+    .chart-heading { display:flex; justify-content:space-between; align-items:center; gap:.7rem; flex-wrap:wrap; }
+    .range-controls { display:flex; gap:.35rem; }
+    .range-controls .btn { padding:.4rem .7rem; }
+    .range-controls .btn[aria-pressed="true"] { background:var(--ink); color:#fff; }
+    .danger-zone {
+      grid-column: 1 / -1;
+      border-color: var(--bad);
+      background: #fffafa;
+    }
+    .danger-zone .danger-copy { margin:.2rem 0 .8rem; }
+    .site-primary-actions { display:flex; gap:.6rem; flex-wrap:wrap; margin-top:.8rem; }
+    .baseline-row { display:contents; }
+    .baseline-row[hidden] { display:none; }
+    .no-chart-data { margin:.5rem 0 0; }
+
+    @media (max-width: 900px) {
+      .site-layout { display:block; }
     }
 
     .gw {
@@ -258,6 +307,17 @@
       .hero {
         grid-template-columns: 1fr;
       }
+      .site-layout { display:block; }
+      .site-layout > .panel.location-panel,
+      .site-layout > .panel.nodes-panel,
+      .site-layout > .panel.acts,
+      .site-layout > .panel.danger-zone { grid-column:auto; grid-row:auto; }
+      .gw { height:220px; }
+      .detail-list { grid-template-columns:1fr; gap:.1rem; }
+      .detail-list dd { margin-bottom:.45rem; }
+      .site-primary-actions .btn { width:100%; min-height:46px; }
+      .range-controls { width:100%; }
+      .range-controls .btn { flex:1; }
     }
   </style>
 </head>
@@ -272,7 +332,7 @@
     </div>
   </header>
 
-  <main class="wrap">
+  <main class="wrap site-layout">
     <section class="panel hero">
       <div>
         <p class="pc" id="pc">–</p>
@@ -287,25 +347,56 @@
         <h1 id="nm">Loading…</h1>
         <p class="mute" id="meta"></p>
         <p class="sl" id="st"></p>
-        <dl>
-          <dt>Distance to debris</dt><dd id="tof">–</dd>
-          <dt>Height since tare</dt><dd id="height">Not tared</dd>
-          <dt>Rain</dt><dd id="rain">–</dd>
-          <dt>Battery</dt><dd id="bat">–</dd>
-          <dt>Signal</dt><dd id="rssi">–</dd>
-          <dt>Last reading</dt><dd id="upd">–</dd>
-          <dt>Last cleared</dt><dd id="clr">–</dd>
-          <dt>Forecast</dt><dd id="pred">–</dd>
-        </dl>
+        <div class="site-primary-actions">
+          <button class="btn" type="button" id="clear-top" onclick="markCleared()">Mark as cleared</button>
+        </div>
+        <p class="sensor-warning" id="sensor-warning" role="status" hidden></p>
+        <section class="detail-group">
+          <h2>Current status</h2>
+          <dl class="detail-list">
+            <dt>Distance from sensor</dt><dd id="tof">–</dd>
+            <dt>Rain</dt><dd id="rain">–</dd>
+            <dt>Forecast <span class="info" tabindex="0" role="img" title="Estimated from recent sensor readings and site history." aria-label="Forecast based on recent sensor readings and site history">ⓘ</span></dt><dd id="pred">–</dd>
+          </dl>
+        </section>
+        <section class="detail-group">
+          <h2>Sensor health</h2>
+          <dl class="detail-list">
+            <dt>Battery</dt><dd id="bat">–</dd>
+            <dt>Signal</dt><dd id="rssi">–</dd>
+            <dt>Last reading</dt><dd id="upd">–</dd>
+          </dl>
+        </section>
+        <section class="detail-group">
+          <h2>History</h2>
+          <dl class="detail-list">
+            <dt>Last cleared</dt><dd id="clr">–</dd>
+            <div class="baseline-row" id="baseline-row" hidden>
+              <dt>Debris buildup since baseline <span class="info" tabindex="0" role="img" title="The baseline is the sensor distance recorded when it was calibrated." aria-label="Baseline means the sensor distance recorded when it was calibrated">ⓘ</span></dt>
+              <dd id="height">–</dd>
+            </div>
+          </dl>
+        </section>
       </div>
     </section>
 
-    <section class="panel">
-      <h2>Distance history</h2>
+    <section class="panel chart-panel">
+      <div class="chart-heading">
+        <div>
+          <h2 style="margin:0">Sensor readings</h2>
+          <p class="mute" style="margin:.15rem 0 0">Distance from sensor to debris; lower readings mean a fuller drain.</p>
+        </div>
+        <div class="range-controls" role="group" aria-label="Chart time range">
+          <button class="btn alt" type="button" data-range="24" aria-pressed="false" onclick="setChartRange(24)">24h</button>
+          <button class="btn alt" type="button" data-range="168" aria-pressed="false" onclick="setChartRange(168)">7d</button>
+          <button class="btn alt" type="button" data-range="720" aria-pressed="true" onclick="setChartRange(720)">30d</button>
+        </div>
+      </div>
       <div class="chart"><canvas id="ch"></canvas></div>
+      <p class="mute no-chart-data" id="chart-note"></p>
     </section>
 
-   <section class="panel">
+   <section class="panel location-panel">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.7rem">
         <h2 style="margin:0">Location &amp; Drain Photo</h2>
         <div style="display:flex;gap:.5rem;flex-wrap:wrap">
@@ -324,12 +415,17 @@
       <div id="map"></div>
     </section>
 
-    <section class="panel">
-      <h2>Nodes at this site</h2>
+    <section class="panel nodes-panel">
+      <h2>Sensors at this site</h2>
       <div id="nodes"></div>
     </section>
 
     <section class="panel acts" id="acts"></section>
+    <section class="panel danger-zone" id="danger-zone" hidden>
+      <h2>Danger zone</h2>
+      <p class="mute danger-copy">Deleting this site permanently removes its readings, sensors, and history.</p>
+      <div id="danger-actions"></div>
+    </section>
   </main>
 
   <div class="lightbox" id="lightbox" onclick="closeLightbox()">
@@ -372,10 +468,10 @@
   <script>
     const id = new URLSearchParams(location.search).get('id');
     const B = '/api/sites/' + encodeURIComponent(id);
-    let me, chart, map;
+    let me, chart, map, readings = [], chartRangeHours = 720, readingsLoadedRange = null;
 
     function fmtBat(mv) {
-      if (mv == null) return '–';
+      if (mv == null) return 'No data';
       const v = (mv / 1000).toFixed(2);
       const p = Math.max(0, Math.min(100, Math.round((mv - 3000) / (4200 - 3000) * 100)));
       return `${v} V (${p}%)${mv < 3150 ? ' — Swap needed' : ''}`;
@@ -404,53 +500,80 @@
       const ok = l && l.tof_mm >= 0;
       const p = ok ? pct(l.tof_mm, s) : null;
       const t = tone(p);
+      const lastReadingStale = !l || isStale(l.time);
 
       $('pc').textContent = ok ? Math.round(p) + '%' : '–';
       $('gf').style.height = (p || 0) + '%';
       $('gf').style.setProperty('--c', t.c);
 
-      $('st').textContent = l ? (ok ? t.w : 'Sensor out of range') : 'Waiting for the first reading';
-      $('st').className = 'sl ' + t.k;
+      $('st').textContent = lastReadingStale
+        ? (l && ok ? `? No recent reading · last known ${Math.round(p)}% full` : '? No recent sensor reading')
+        : l ? (ok ? `${p >= 80 ? '●' : p >= 50 ? '⚠' : '✓'} ${t.w}` : '⚠ Sensor reading needs checking')
+          : 'Waiting for the first reading';
+      $('st').className = 'sl ' + (lastReadingStale ? 'warn' : t.k);
 
-      const primaryNode = d.nodes[0];
+      const primaryNode = d.nodes.find(n => l && n.node_id === l.node_id) || d.nodes[0];
       const latestMv = primaryNode?.battery_mv ?? l?.battery_mv ?? null;
 
       $('tof').textContent = l ? (ok ? l.tof_mm + ' mm' : 'No echo') : '–';
       const sourceNode = l && d.nodes.find(n => n.node_id === l.node_id);
-      $('height').textContent = ok && sourceNode?.tare_mm != null
+      const baselineAvailable = ok && sourceNode?.tare_mm != null;
+      $('baseline-row').hidden = !baselineAvailable;
+      $('height').textContent = baselineAvailable
         ? `${Math.max(0, Number(sourceNode.tare_mm) - Number(l.tof_mm))} mm`
-        : 'Not tared';
+        : '–';
       $('rain').textContent = l ? (l.rain ? 'Raining' : 'Dry') : '–';
       $('bat').textContent = fmtBat(latestMv);
       $('rssi').textContent = l ? Math.round(l.rssi) + ' dBm' : '–';
-      $('upd').textContent = l ? new Date(l.time).toLocaleString() + ' from ' + l.node_id : 'None yet';
-      $('clr').textContent = d.lastClear ? new Date(d.lastClear.cleared_at).toLocaleString() : 'Never logged';
+      $('upd').textContent = l
+        ? `${relativeTime(l.time)} · ${new Date(l.time).toLocaleString()} from ${l.node_id}`
+        : 'No reading received yet';
+      $('clr').textContent = d.lastClear
+        ? `${relativeTime(d.lastClear.cleared_at)} · ${new Date(d.lastClear.cleared_at).toLocaleString()}`
+        : 'No clearing logged yet';
       $('pred').textContent = left(d.prediction && d.prediction.predicted_hours_remaining);
+      const clearedAfterReading = d.lastClear && l && new Date(d.lastClear.cleared_at) > new Date(l.time);
+      const warning = $('sensor-warning');
+      if (clearedAfterReading) {
+        warning.textContent = 'No sensor reading has arrived since this site was marked as cleared. Check that the sensor is online.';
+        warning.hidden = false;
+      } else if (lastReadingStale) {
+        warning.textContent = l
+          ? `Last sensor reading was ${relativeTime(l.time)}. The displayed fullness is the last known value; current conditions are unconfirmed.`
+          : 'No sensor reading is available yet. The site status will appear after the first reading.';
+        warning.hidden = false;
+      } else {
+        warning.hidden = true;
+      }
 
       $('nodes').innerHTML = d.nodes.map(n => {
         const isCharging = n.mode === 'charging';
         const nextMode = isCharging ? 'operational' : 'charging';
         const modeBtn = me && me.role === 'admin'
-          ? `<button class="btn alt" style="font-size:.8rem;padding:.35rem .65rem" onclick="switchMode('${esc(n.node_id)}','${nextMode}')">
-               Switch to ${nextMode === 'charging' ? 'Charging' : 'Operational'}
+          ? `<button class="btn alt" title="${isCharging ? 'ESP-NOW charging mode' : 'LoRa monitoring mode'}" onclick="switchMode('${esc(n.node_id)}','${nextMode}')">
+               ${isCharging ? 'Resume monitoring' : 'Pause monitoring to recharge'}
              </button>`
           : '';
         const tareBtn = me && me.role === 'admin'
-          ? `<button class="btn alt" style="font-size:.8rem;padding:.35rem .65rem" onclick="tareNode('${esc(n.node_id)}')">Tare at current reading</button>`
+          ? `<button class="btn alt" title="Technical term: tare. Sets the current sensor distance as its baseline." onclick="tareNode('${esc(n.node_id)}')">Set sensor baseline</button>`
           : '';
         const relativeHeight = l && l.node_id === n.node_id && n.tare_mm != null
-          ? `${Math.max(0, Number(n.tare_mm) - Number(l.tof_mm))} mm since tare`
-          : n.tare_mm != null ? `Zero set at ${n.tare_mm} mm` : 'Not tared';
+          ? `${Math.max(0, Number(n.tare_mm) - Number(l.tof_mm))} mm since baseline`
+          : n.tare_mm != null ? `Baseline set at ${n.tare_mm} mm` : '';
+        const nodeReading = l && l.node_id === n.node_id ? l : null;
+        const nodeBattery = n.battery_mv ?? (nodeReading && nodeReading.battery_mv);
+        const nodeSeen = n.last_seen || (nodeReading && nodeReading.time);
+        const staleNode = isStale(nodeSeen);
 
         return `
           <div class="node">
             <div>
-              <strong>${esc(n.node_id)}</strong>
+              <strong>Sensor ${esc(n.node_id)}</strong>
               ${n.device_id != null ? `<span class="mute">(ID #${n.device_id})</span>` : ''}
-              <span class="badge ${isCharging ? 'chg' : 'op'}">${esc(n.mode || 'operational')}</span>
-              ${l && l.node_id === n.node_id ? '<span class="ok"> (reporting)</span>' : ''}
-              <div class="mute" style="font-size:.85rem;margin-top:.2rem">Battery: ${fmtBat(n.battery_mv)}</div>
-              <div class="mute" style="font-size:.85rem">Height: ${relativeHeight}</div>
+              <span class="badge ${isCharging ? 'chg' : 'op'}">${isCharging ? 'Charging' : 'Monitoring'}</span>
+              ${staleNode ? `<div class="last-seen-warning">Last seen: ${nodeSeen ? `${esc(relativeTime(nodeSeen))} · ${new Date(nodeSeen).toLocaleString()}` : 'Not seen yet'}</div>` : `<div class="mute">Last seen: ${esc(relativeTime(nodeSeen))}</div>`}
+              <div class="mute">Battery: ${esc(fmtBat(nodeBattery))}</div>
+              ${relativeHeight ? `<div class="mute">Debris buildup: ${esc(relativeHeight)}</div>` : ''}
             </div>
             <div style="display:flex;gap:.4rem;flex-wrap:wrap">${modeBtn}${tareBtn}</div>
           </div>`;
@@ -468,7 +591,9 @@
     async function switchMode(nodeId, mode) {
       try {
         await j('/api/nodes/' + encodeURIComponent(nodeId) + '/mode', { mode });
-        toast(`Switched Node ${nodeId} to ${mode.toUpperCase()}`);
+        toast(mode === 'charging'
+          ? `Sensor ${nodeId} paused for charging.`
+          : `Sensor ${nodeId} resumed monitoring.`);
         refresh();
       } catch (x) {
         toast(x.message);
@@ -476,10 +601,10 @@
     }
 
     async function tareNode(nodeId) {
-      if (!confirm(`Set Node ${nodeId}'s latest valid ToF reading as zero?`)) return;
+      if (!confirm(`Set Sensor ${nodeId}'s current distance as its baseline?`)) return;
       try {
         const calibration = await j('/api/nodes/' + encodeURIComponent(nodeId) + '/tare', {});
-        toast(`Node ${nodeId} tared at ${calibration.tare_mm} mm.`);
+        toast(`Sensor baseline set at ${calibration.tare_mm} mm.`);
         await refresh();
       } catch (x) {
         toast(x.message);
@@ -528,9 +653,58 @@
       }
     }
 
+    async function setChartRange(hours) {
+      chartRangeHours = hours;
+      document.querySelectorAll('[data-range]').forEach(button => {
+        button.setAttribute('aria-pressed', String(Number(button.dataset.range) === hours));
+      });
+      if (!window.currentSite) return;
+      try {
+        await updateReadings(true);
+      } catch (x) {
+        toast(x.message);
+      }
+    }
+
+    async function updateReadings(loadFullRange) {
+      const requestedRange = chartRangeHours;
+      const limit = loadFullRange ? 10000 : 100;
+      const recent = await j(`${B}/readings?hours=${requestedRange}&limit=${limit}`);
+      if (requestedRange !== chartRangeHours) return;
+      if (loadFullRange || readingsLoadedRange !== requestedRange) {
+        readings = recent;
+      } else {
+        const byReading = new Map();
+        [...readings, ...recent].forEach(row => {
+          byReading.set(`${row.node_id}:${row.packet_id}:${row.time}`, row);
+        });
+        const cutoff = Date.now() - requestedRange * 60 * 60 * 1000;
+        readings = [...byReading.values()]
+          .filter(row => new Date(row.time).getTime() >= cutoff)
+          .sort((a, b) => new Date(a.time) - new Date(b.time));
+      }
+      readingsLoadedRange = requestedRange;
+      if (window.currentSite) plot(readings, window.currentSite);
+    }
+
     function plot(r, s) {
-      const lb = r.map(x => new Date(x.time).toLocaleString());
-      const dt = r.map(x => x.tof_mm >= 0 ? x.tof_mm : null);
+      window.currentSite = s;
+      const cutoff = Date.now() - chartRangeHours * 60 * 60 * 1000;
+      const visible = r.filter(x => new Date(x.time).getTime() >= cutoff);
+      const lb = visible.map(x => {
+        const date = new Date(x.time);
+        return chartRangeHours <= 24
+          ? date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+          : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+      });
+      const dt = visible.map(x => x.tof_mm >= 0 ? x.tof_mm : null);
+      const threshold = s.full_mm ?? 50;
+      $('chart-note').textContent = visible.some(x => x.tof_mm === 0)
+        ? 'Red markers show 0 mm readings; check the sensor if these are unexpected.'
+        : visible.length ? ''
+          : r.length
+            ? `No readings in this range. The latest is ${relativeTime(r[r.length - 1].time)}; try a wider range.`
+            : 'No sensor readings have been recorded yet.';
 
       if (!chart) {
         Chart.defaults.color = '#5d7185';
@@ -538,34 +712,48 @@
           type: 'line',
           data: {
             labels: lb,
-            datasets: [{
-              label: 'Distance (mm)',
-              data: dt,
-              borderColor: '#1f6f9f',
-              backgroundColor: 'rgba(31,111,159,.12)',
-              fill: true,
-              pointRadius: 0,
-              tension: .25,
-              spanGaps: true
-            }]
+            datasets: [
+              {
+                label: 'Distance from sensor (mm)',
+                data: dt,
+                borderColor: '#1f6f9f',
+                backgroundColor: 'rgba(31,111,159,.12)',
+                fill: true,
+                pointRadius: context => context.raw === 0 ? 5 : 1.5,
+                pointBackgroundColor: context => context.raw === 0 ? '#c8472b' : '#1f6f9f',
+                tension: .25,
+                spanGaps: false
+              },
+              {
+                label: 'Full threshold',
+                data: visible.map(() => threshold),
+                borderColor: '#c8472b',
+                borderDash: [6, 4],
+                borderWidth: 1.5,
+                pointRadius: 0,
+                fill: false
+              }
+            ]
           },
           options: {
             maintainAspectRatio: false,
             animation: false,
-            plugins: { legend: { display: false } },
+            interaction: { intersect: false, mode: 'index' },
+            plugins: { legend: { display: true, position: 'bottom' } },
             scales: {
               y: {
-                suggestedMin: s.full_mm ?? 50,
+                suggestedMin: Math.max(0, threshold - 30),
                 suggestedMax: s.empty_mm ?? 500,
-                title: { display: true, text: 'mm to debris (lower means fuller)' }
+                title: { display: true, text: 'Distance from sensor (mm)' }
               },
-              x: { ticks: { maxTicksLimit: 6 } }
+              x: { ticks: { maxTicksLimit: 6, maxRotation: 0, autoSkip: true } }
             }
           }
         });
       } else {
         chart.data.labels = lb;
         chart.data.datasets[0].data = dt;
+        chart.data.datasets[1].data = visible.map(() => threshold);
         chart.update();
       }
     }
@@ -574,7 +762,8 @@
       try {
         const d = await j(B);
         show(d);
-        plot(await j(B + '/readings?limit=100'), d.site);
+        window.currentSite = d.site;
+        await updateReadings(readingsLoadedRange !== chartRangeHours);
       } catch (x) {
         toast(x.message);
       }
@@ -683,35 +872,37 @@
       }
     }
 
+    async function markCleared() {
+      if (!confirm('Log this site as cleared now? This records the completed cleanup.')) return;
+      try {
+        await j(B + '/clear', null);
+        toast('Marked as cleared.');
+        await refresh();
+      } catch (x) {
+        toast(x.message);
+      }
+    }
+
     function acts() {
       const a = $('acts');
+      const danger = $('danger-actions');
       a.innerHTML = '';
+      danger.innerHTML = '';
 
-      const mk = (text, fn, cls) => {
+      const mk = (target, text, fn, cls) => {
         const b = document.createElement('button');
         b.className = 'btn' + (cls ? ' ' + cls : '');
         b.textContent = text;
         b.onclick = fn;
-        a.append(b);
+        target.append(b);
       };
 
-
-      mk('Mark as cleared', async () => {
-        if (!confirm('Log this site as cleared now? Clear events train the prediction model.')) return;
-        try {
-          await j(B + '/clear', null);
-          toast('Marked as cleared.');
-          refresh();
-        } catch (x) {
-          toast(x.message);
-        }
-      });
-
       if (me.role === 'admin') {
-        mk('Add node', async () => {
-          const nid = prompt('Enter the nodeTag (e.g. A1, B2):');
+        $('danger-zone').hidden = false;
+        mk(a, 'Add sensor', async () => {
+          const nid = prompt('Enter the sensor label (for example A1 or B2):');
           if (!nid || !nid.trim()) return;
-          const did = prompt('Enter numeric DEVICE_ID flashed on the node (e.g. 1, 2, 3):');
+          const did = prompt('Enter the numeric device ID programmed into the sensor (for example 1, 2, 3):');
           try {
             await j(B + '/nodes', {
               node_id: nid.trim(),
@@ -724,9 +915,9 @@
           }
         }, 'alt');
 
-       mk('Assign a cleaner', openAssignModal, 'alt');
+        mk(a, 'Assign a cleaner', openAssignModal, 'alt');
 
-        mk('Delete site', async () => {
+        mk(danger, 'Delete site permanently', async () => {
           if (!confirm('Permanently delete this site and all its readings, nodes, and history? This cannot be undone.')) return;
           try {
             await j(B, null, 'DELETE');
@@ -744,11 +935,9 @@
         return;
       }
       me = await who();
-      me = await who();
       if (me.role === 'admin') {
         $('upload-photo-btn').hidden = false;
       }
-      acts();
       acts();
       await refresh();
       setInterval(refresh, 10000);

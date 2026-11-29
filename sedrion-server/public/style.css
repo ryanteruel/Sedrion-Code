@@ -11,12 +11,14 @@ h2{font-size:1.1rem;margin:0 0 .7rem}
 .who{display:flex;align-items:center;gap:.8rem;font-size:.9rem;color:var(--mute)}
 .wrap{max-width:1000px;margin:0 auto;padding:clamp(1rem,4vw,2rem)}
 .panel{background:#fbfcfb;border:1px solid var(--ink);padding:1.1rem 1.3rem;margin-bottom:1.2rem}
-.btn{font:600 .9rem 'Public Sans',sans-serif;background:var(--ink);color:#fff;border:0;padding:.65rem 1.1rem;cursor:pointer;border-radius:3px}
+.btn{font:600 .9rem 'Public Sans',sans-serif;background:var(--ink);color:#fff;border:0;padding:.65rem 1.1rem;cursor:pointer;border-radius:3px;min-height:44px}
 .btn:hover{background:var(--water)}
 .btn.alt{background:transparent;color:var(--ink);border:1px solid var(--ink)}
 .btn.alt:hover{background:var(--ink);color:#fff}
 .btn:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--water);outline-offset:2px}
 .mute{color:var(--mute);font-size:.9rem}
+.info{display:inline-flex;align-items:center;justify-content:center;width:1.2rem;height:1.2rem;border:1px solid currentColor;border-radius:50%;font-size:.78rem;font-weight:800;cursor:help;vertical-align:middle}
+.info:focus-visible{outline:3px solid var(--water);outline-offset:2px}
 label{font-size:.85rem;font-weight:600}
 input{width:100%;padding:.7rem .8rem;margin:.3rem 0 .8rem;border:1px solid var(--ink);background:#fff;font:inherit;border-radius:3px}
 .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
