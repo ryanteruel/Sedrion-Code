@@ -1,7 +1,11 @@
 const { Pool } = require('pg');
 
+if (process.env.NODE_ENV === 'production' && !process.env.DATABASE_URL) {
+  throw new Error('DATABASE_URL must be configured in production.');
+}
+
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL || 'postgresql://postgres.qjtujrfmzhquvynytunp:Rainheel070712@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres',
+  connectionString: process.env.DATABASE_URL,
   ssl: {
     rejectUnauthorized: false,
   },
@@ -86,11 +90,11 @@ async function updateUserPassword(userId, passwordHash) {
 }
 
 // ---------- Sites ----------
-async function createSite({ name, lat, lon, elevationRelative = null }) {
+async function createSite({ name, lat, lon, elevationRelative = null, heading = null }) {
   const result = await pool.query(
-    `INSERT INTO sites (name, lat, lon, elevation_relative)
-     VALUES ($1, $2, $3, $4) RETURNING *`,
-    [name, lat, lon, elevationRelative]
+    `INSERT INTO sites (name, lat, lon, elevation_relative, heading)
+     VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+    [name, lat, lon, elevationRelative, heading]
   );
   return result.rows[0];
 }
@@ -105,7 +109,17 @@ async function getSiteById(siteId) {
   return result.rows[0];
 }
 
+async function updateSiteHeading(siteId, heading) {
+  const result = await pool.query(
+    `UPDATE sites SET heading = $1 WHERE site_id = $2 RETURNING *`,
+    [heading, siteId]
+  );
+  return result.rows[0];
+}
+
 async function deleteSite(siteId) {
+  await pool.query('DELETE FROM site_cleaner_assignments WHERE site_id = $1', [siteId]);
+  await pool.query('DELETE FROM site_activity WHERE site_id = $1', [siteId]);
   await pool.query('DELETE FROM sensor_readings WHERE site_id = $1', [siteId]);
   await pool.query('DELETE FROM maintenance_events WHERE site_id = $1', [siteId]);
   await pool.query('DELETE FROM predictions WHERE site_id = $1', [siteId]);
@@ -147,9 +161,16 @@ async function getNodeById(nodeId) {
 
 async function getAllNodes() {
   const result = await pool.query(
-    `SELECT n.*, s.name AS site_name
+    `SELECT n.*, s.name AS site_name,
+            latest.time AS latest_reading_time, latest.rssi AS latest_rssi,
+            latest.battery_mv AS latest_battery_mv, latest.tof_mm AS latest_tof_mm
      FROM nodes n
      LEFT JOIN sites s ON n.site_id = s.site_id
+     LEFT JOIN LATERAL (
+       SELECT time, rssi, battery_mv, tof_mm FROM sensor_readings
+       WHERE node_id = n.node_id AND is_test = FALSE
+       ORDER BY time DESC LIMIT 1
+     ) latest ON TRUE
      ORDER BY n.node_id`
   );
   return result.rows;
@@ -162,9 +183,16 @@ async function getSiteIdForNode(nodeId) {
 
 async function getNodesForSite(siteId) {
   const result = await pool.query(
-    `SELECT n.*, c.tare_mm, c.tared_at, c.tared_by
+    `SELECT n.*, c.tare_mm, c.tared_at, c.tared_by,
+            latest.time AS latest_reading_time, latest.rssi AS latest_rssi,
+            latest.battery_mv AS latest_battery_mv, latest.tof_mm AS latest_tof_mm
      FROM nodes n
      LEFT JOIN node_calibrations c ON c.node_id = n.node_id
+     LEFT JOIN LATERAL (
+       SELECT time, rssi, battery_mv, tof_mm FROM sensor_readings
+       WHERE node_id = n.node_id AND is_test = FALSE
+       ORDER BY time DESC LIMIT 1
+     ) latest ON TRUE
      WHERE n.site_id = $1 ORDER BY n.node_id`, [siteId]);
   return result.rows;
 }
@@ -172,7 +200,7 @@ async function getNodesForSite(siteId) {
 async function tareNode(nodeId, taredBy) {
   const latest = await pool.query(
     `SELECT tof_mm FROM sensor_readings
-     WHERE node_id = $1 AND tof_mm >= 0 ORDER BY time DESC LIMIT 1`, [nodeId]);
+     WHERE node_id = $1 AND tof_mm >= 0 AND is_test = FALSE ORDER BY time DESC LIMIT 1`, [nodeId]);
   if (!latest.rows.length) return null;
   const result = await pool.query(
     `INSERT INTO node_calibrations (node_id, tare_mm, tared_at, tared_by)
@@ -205,7 +233,7 @@ async function updateNodeTelemetry({ nodeId, deviceId = null, mode, batteryMv, m
 }
 
 // ---------- Sensor Readings ----------
-async function insertReading({ nodeId, deviceId = null, packetId, tofMm, rain, batteryMv = null, rssi }) {
+async function insertReading({ nodeId, deviceId = null, packetId, tofMm, rain, batteryMv = null, rssi, isTest = false }) {
   const siteId = await getSiteIdForNode(nodeId);
 
   if (!siteId) {
@@ -215,18 +243,20 @@ async function insertReading({ nodeId, deviceId = null, packetId, tofMm, rain, b
 
   try {
     await pool.query(
-      `INSERT INTO sensor_readings (node_id, site_id, packet_id, tof_mm, rain, battery_mv, rssi)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [nodeId, siteId, packetId, tofMm, rain, batteryMv, rssi]
+      `INSERT INTO sensor_readings (node_id, site_id, packet_id, tof_mm, rain, battery_mv, rssi, is_test)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [nodeId, siteId, packetId, tofMm, rain, batteryMv, rssi, isTest]
     );
 
-    await updateNodeTelemetry({
-      nodeId,
-      deviceId,
-      mode: 'operational',
-      batteryMv,
-    });
-
+    if (!isTest) {
+      await updateNodeTelemetry({
+        nodeId,
+        deviceId,
+        mode: 'operational',
+        batteryMv,
+      });
+      await verifyClearAfterReading(siteId, tofMm);
+    }
     console.log(`Inserted reading for node ${nodeId} (site ${siteId}) | Bat: ${batteryMv ?? 'N/A'} mV`);
     return siteId;
   } catch (err) {
@@ -237,7 +267,7 @@ async function insertReading({ nodeId, deviceId = null, packetId, tofMm, rain, b
 
 async function getLatestReadingForSite(siteId) {
   const result = await pool.query(
-    `SELECT * FROM sensor_readings WHERE site_id = $1 ORDER BY time DESC LIMIT 1`,
+    `SELECT * FROM sensor_readings WHERE site_id = $1 AND is_test = FALSE ORDER BY time DESC LIMIT 1`,
     [siteId]
   );
   return result.rows[0];
@@ -247,26 +277,101 @@ async function getReadingHistoryForSite(siteId, limit = 100, hours = null) {
   const timeFilter = hours == null ? '' : ` AND time >= NOW() - ($3 * INTERVAL '1 hour')`;
   const params = hours == null ? [siteId, limit] : [siteId, limit, hours];
   const result = await pool.query(
-    `SELECT * FROM sensor_readings WHERE site_id = $1${timeFilter} ORDER BY time DESC LIMIT $2`,
+    `SELECT * FROM sensor_readings WHERE site_id = $1 AND is_test = FALSE${timeFilter} ORDER BY time DESC LIMIT $2`,
     params
   );
   return result.rows;
 }
 
-// ---------- Maintenance & Predictions ----------
-async function insertClearEvent({ siteId, clearedBy }) {
+async function deleteTestReadingsForSite(siteId) {
   const result = await pool.query(
-    `INSERT INTO maintenance_events (site_id, cleared_at, operator)
-     VALUES ($1, NOW(), $2) RETURNING *`,
-    [siteId, clearedBy]
+    `DELETE FROM sensor_readings WHERE site_id = $1 AND is_test = TRUE RETURNING packet_id`,
+    [siteId]
+  );
+  return result.rowCount;
+}
+
+// ---------- Maintenance & Predictions ----------
+async function insertClearEvent({ siteId, clearedBy, note = null, photoUrl = null }) {
+  const result = await pool.query(
+    `WITH cleared AS (
+       INSERT INTO maintenance_events (site_id, cleared_at, operator, note, photo_url, tof_mm_before)
+       VALUES (
+         $1, NOW(), $2, $3, $4,
+         (SELECT tof_mm FROM sensor_readings WHERE site_id = $1 AND tof_mm >= 0 AND is_test = FALSE ORDER BY time DESC LIMIT 1)
+       )
+       RETURNING *
+     ), activity AS (
+       INSERT INTO site_activity (site_id, activity_type, actor, note, photo_url)
+       SELECT $1, 'cleared', $2, $3, $4 FROM cleared
+     )
+     SELECT * FROM cleared`,
+    [siteId, clearedBy, note, photoUrl]
   );
   return result.rows[0];
+}
+
+async function verifyClearAfterReading(siteId, tofMm) {
+  const result = await pool.query(
+    `WITH candidate AS (
+       SELECT m.verification_id, m.tof_mm_before, s.full_mm
+       FROM maintenance_events m
+       JOIN sites s ON s.site_id = m.site_id
+       WHERE m.site_id = $1
+         AND m.verification_checked_at IS NULL
+         AND m.tof_mm_before IS NOT NULL
+       ORDER BY m.cleared_at DESC
+       LIMIT 1
+       FOR UPDATE OF m
+     ), checked AS (
+       UPDATE maintenance_events m
+       SET verification_checked_at = NOW(),
+           verification_status = CASE
+             WHEN $2 <= candidate.tof_mm_before
+               OR (207.0 - $2) / (207.0 - COALESCE(candidate.full_mm, 50)) * 100.0 >= 80
+             THEN 'needs_review'
+             ELSE 'cleared'
+           END
+       FROM candidate
+       WHERE m.verification_id = candidate.verification_id
+       RETURNING m.site_id, m.operator, m.verification_status
+     ), flagged AS (
+       INSERT INTO site_activity (site_id, activity_type, actor, note)
+       SELECT site_id, 'note', 'System', 'Level didn''t drop, verify cleaning'
+       FROM checked
+       WHERE verification_status = 'needs_review'
+     )
+     SELECT verification_status FROM checked`,
+    [siteId, tofMm]
+  );
+  return result.rows[0]?.verification_status || null;
 }
 
 async function getLastClearForSite(siteId) {
   const result = await pool.query(
     `SELECT * FROM maintenance_events WHERE site_id = $1 ORDER BY cleared_at DESC LIMIT 1`,
     [siteId]
+  );
+  return result.rows[0];
+}
+
+async function getSiteActivity(siteId, limit = 100) {
+  const result = await pool.query(
+    `SELECT * FROM site_activity
+     WHERE site_id = $1
+     ORDER BY created_at DESC
+     LIMIT $2`,
+    [siteId, limit]
+  );
+  return result.rows;
+}
+
+async function addSiteNote({ siteId, actor, note }) {
+  const result = await pool.query(
+    `INSERT INTO site_activity (site_id, activity_type, actor, note)
+     VALUES ($1, 'note', $2, $3)
+     RETURNING *`,
+    [siteId, actor, note]
   );
   return result.rows[0];
 }
@@ -287,6 +392,130 @@ async function createAssignment({ siteId, assignedTo, assignedBy }) {
     [siteId, assignedTo, assignedBy]
   );
   return result.rows[0];
+}
+
+async function listCleaners() {
+  const result = await pool.query('SELECT * FROM cleaners ORDER BY name');
+  return result.rows;
+}
+
+async function getCleanerById(cleanerId) {
+  const result = await pool.query('SELECT * FROM cleaners WHERE cleaner_id = $1', [cleanerId]);
+  return result.rows[0];
+}
+
+async function createCleaner({ name, phone, email }) {
+  const result = await pool.query(
+    `INSERT INTO cleaners (name, phone, email)
+     VALUES ($1, $2, $3) RETURNING *`,
+    [name, phone, email]
+  );
+  return result.rows[0];
+}
+
+async function updateCleaner(cleanerId, { name, phone, email }) {
+  const result = await pool.query(
+    `UPDATE cleaners SET name = $1, phone = $2, email = $3, updated_at = NOW()
+     WHERE cleaner_id = $4 RETURNING *`,
+    [name, phone, email, cleanerId]
+  );
+  return result.rows[0];
+}
+
+async function deleteCleaner(cleanerId) {
+  const result = await pool.query(
+    'DELETE FROM cleaners WHERE cleaner_id = $1 RETURNING cleaner_id',
+    [cleanerId]
+  );
+  return result.rowCount > 0;
+}
+
+async function assignCleaner({ siteId, cleanerId, assignedBy }) {
+  const result = await pool.query(
+    `WITH chosen AS (
+       SELECT cleaner_id, name FROM cleaners WHERE cleaner_id = $2
+     ), assignment AS (
+       INSERT INTO site_cleaner_assignments (site_id, cleaner_id, cleaner_name, assigned_by)
+       SELECT $1, cleaner_id, name, $3 FROM chosen
+       RETURNING *
+     ), activity AS (
+       INSERT INTO site_activity (site_id, activity_type, actor, cleaner_name, note)
+       SELECT $1, 'assigned', $3, cleaner_name, 'Cleaner assigned' FROM assignment
+     )
+     SELECT assignment.*, chosen.name AS name
+     FROM assignment JOIN chosen USING (cleaner_id)`,
+    [siteId, cleanerId, assignedBy]
+  );
+  return result.rows[0];
+}
+
+async function getSiteReports() {
+  const result = await pool.query(
+    `SELECT s.site_id, s.name,
+       (SELECT COUNT(*)::int FROM maintenance_events m
+        WHERE m.site_id = s.site_id AND m.cleared_at >= NOW() - INTERVAL '30 days') AS cleanings_30d,
+       (SELECT AVG(p.predicted_hours_remaining)::float FROM predictions p
+        WHERE p.site_id = s.site_id AND p.predicted_at >= NOW() - INTERVAL '30 days'
+          AND p.predicted_hours_remaining IS NOT NULL) AS avg_hours_to_full_30d
+     FROM sites s
+     ORDER BY s.name`
+  );
+  return result.rows;
+}
+
+async function getDashboardSettings() {
+  const result = await pool.query('SELECT setting_key, setting_value FROM sedrion_settings');
+  return Object.fromEntries(result.rows.map(row => [row.setting_key, row.setting_value]));
+}
+
+async function updateDashboardSettings(settings) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    for (const [key, value] of Object.entries(settings)) {
+      await client.query(
+        `INSERT INTO sedrion_settings (setting_key, setting_value, updated_at)
+         VALUES ($1, $2::jsonb, NOW())
+         ON CONFLICT (setting_key) DO UPDATE
+           SET setting_value = EXCLUDED.setting_value, updated_at = NOW()`,
+        [key, JSON.stringify(value)]
+      );
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+  return getDashboardSettings();
+}
+
+async function getAlertCandidates() {
+  const sites = await getAllSites();
+  return Promise.all(sites.map(async site => {
+    const [latest, nodes] = await Promise.all([
+      getLatestReadingForSite(site.site_id),
+      getNodesForSite(site.site_id),
+    ]);
+    return { site, latest: latest || null, nodes };
+  }));
+}
+
+async function claimAlert(alertKey, siteId, alertType, cooldownHours = 24) {
+  const result = await pool.query(
+    `INSERT INTO sedrion_alert_state (alert_key, site_id, alert_type)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (alert_key) DO UPDATE SET last_sent = NOW()
+       WHERE sedrion_alert_state.last_sent < NOW() - ($4 * INTERVAL '1 hour')
+     RETURNING alert_key`,
+    [alertKey, siteId, alertType, cooldownHours]
+  );
+  return result.rowCount > 0;
+}
+
+async function clearAlertState(alertKey) {
+  await pool.query('DELETE FROM sedrion_alert_state WHERE alert_key = $1', [alertKey]);
 }
 
 async function getPendingAssignmentsForUser(userId) {
@@ -320,11 +549,14 @@ async function completeAssignment(assignmentId) {
 module.exports = {
   query, activateUser, setActivationCode, updateUserPassword,
   updateUserRole, getAllUsers, getNtfyTopics, getUserByUsername, createUser,
-  createSite, getAllSites, getSiteById, deleteSite, updateSiteImage,
+  createSite, getAllSites, getSiteById, updateSiteHeading, deleteSite, updateSiteImage,
   createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite, tareNode,
   setNodeMode, updateNodeTelemetry,
-  insertReading, getLatestReadingForSite, getReadingHistoryForSite,
-  insertClearEvent, getLastClearForSite,
+  insertReading, getLatestReadingForSite, getReadingHistoryForSite, deleteTestReadingsForSite,
+  insertClearEvent, getLastClearForSite, getSiteActivity, addSiteNote,
   getLatestPredictionForSite,
   createAssignment, getPendingAssignmentsForUser, completeAssignment,
+  listCleaners, getCleanerById, createCleaner, updateCleaner, deleteCleaner, assignCleaner,
+  getSiteReports, getDashboardSettings, updateDashboardSettings,
+  getAlertCandidates, claimAlert, clearAlertState,
 };

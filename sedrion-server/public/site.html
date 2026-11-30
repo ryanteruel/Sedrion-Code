@@ -63,7 +63,7 @@
       align-items: center;
       justify-content: center;
       font-weight: 800;
-      font-size: .85rem;
+      font-size: .875rem;
       flex-shrink: 0;
     }
     .profile-pane {
@@ -115,7 +115,7 @@
       border: 0;
       border-radius: 6px;
       padding: .35rem .65rem;
-      font: 700 .8rem Archivo, sans-serif;
+      font: 700 .875rem Archivo, sans-serif;
       cursor: pointer;
     }
     .photo-del:hover { background: #911b12; }
@@ -185,6 +185,18 @@
     }
     .danger-zone .danger-copy { margin:.2rem 0 .8rem; }
     .site-primary-actions { display:flex; gap:.6rem; flex-wrap:wrap; margin-top:.8rem; }
+    .clear-form { margin-top:.8rem; padding:.8rem; border:1px solid var(--line); background:#f6f8f7; }
+    .clear-form[hidden] { display:none; }
+    textarea { width:100%; min-height:86px; padding:.7rem .8rem; border:1px solid var(--ink); font:inherit; }
+    .location-tabs { display:flex; gap:.45rem; flex-wrap:wrap; margin:.6rem 0; }
+    .location-tabs button[aria-selected="true"] { background:var(--ink); color:#fff; }
+    .location-content { min-height:280px; }
+    #streetview-frame { width:100%; height:380px; border:0; }
+    .activity-item { border-bottom:1px solid var(--line); padding:.75rem 0; }
+    .activity-item:last-child { border-bottom:0; }
+    .activity-photo { display:block; margin-top:.4rem; width:min(240px, 100%); border-radius:6px; }
+    .admin-heading { display:flex; gap:.5rem; align-items:end; flex-wrap:wrap; margin:.7rem 0; }
+    .admin-heading label { flex:1; min-width:150px; }
     .baseline-row { display:contents; }
     .baseline-row[hidden] { display:none; }
     .no-chart-data { margin:.5rem 0 0; }
@@ -195,7 +207,7 @@
 
     .gw {
       position: relative;
-      width: 64px;
+      width: 80px;
       height: 300px;
       margin: 0 0 0 14px;
       border: 2px solid var(--ink);
@@ -223,8 +235,8 @@
 
     .gw b {
       position: absolute;
-      left: 72px;
-      font-size: .75rem;
+      left: 90px;
+      font-size: .875rem;
       transform: translateY(50%);
     }
 
@@ -281,15 +293,20 @@
     .node:last-child { border: 0; }
 
     .badge {
-      font-size: .72rem;
+      display:inline-flex;
+      align-items:center;
+      gap:.2rem;
+      font-size: .875rem;
       font-weight: 800;
       text-transform: uppercase;
-      padding: .2rem .55rem;
+      padding: .3rem .55rem;
       border-radius: 999px;
       letter-spacing: .04em;
     }
     .badge.op { background: #dff4ea; color: #136f42; }
     .badge.chg { background: #fff3cd; color: #8a5a00; }
+    .badge.offline { background:#fbe2df; color:#8d261a; }
+    .badge.awaiting { background:#e9edf0; color:#405261; }
 
     .acts {
       display: flex;
@@ -350,6 +367,16 @@
         <div class="site-primary-actions">
           <button class="btn" type="button" id="clear-top" onclick="markCleared()">Mark as cleared</button>
         </div>
+        <form class="clear-form" id="clear-form" hidden onsubmit="submitClear(event)">
+          <label for="clear-note">Optional cleanup note</label>
+          <textarea id="clear-note" maxlength="2000" placeholder="What was removed or observed?"></textarea>
+          <label for="clear-photo">Optional after-cleaning photo</label>
+          <input type="file" id="clear-photo" accept="image/jpeg,image/png,image/webp" capture="environment">
+          <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+            <button class="btn" type="submit">Save clearing record</button>
+            <button class="btn alt" type="button" onclick="markCleared(false)">Cancel</button>
+          </div>
+        </form>
         <p class="sensor-warning" id="sensor-warning" role="status" hidden></p>
         <section class="detail-group">
           <h2>Current status</h2>
@@ -396,23 +423,43 @@
       <p class="mute no-chart-data" id="chart-note"></p>
     </section>
 
-   <section class="panel location-panel">
+    <section class="panel location-panel">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.7rem">
         <h2 style="margin:0">Location &amp; Drain Photo</h2>
         <div style="display:flex;gap:.5rem;flex-wrap:wrap">
-          <button type="button" id="upload-photo-btn" class="btn alt" hidden onclick="$('photo-input').click()">+ Upload drain photo</button>
           <a id="gmaps-btn" class="btn alt" target="_blank" rel="noopener">Open in Google Maps</a>
           <a id="waze-btn" class="btn alt" target="_blank" rel="noopener">Open in Waze</a>
         </div>
       </div>
 
-      <div class="photo-box" id="photo-box">
-        <img id="site-photo" alt="Drain site photo" onclick="openLightbox(this.src)">
-        <button type="button" id="delete-photo-btn" class="photo-del" hidden onclick="deletePhoto()">Delete photo</button>
+      <div class="location-tabs" role="tablist" aria-label="Site location details">
+        <button class="btn alt" type="button" role="tab" id="tab-map-button" aria-selected="true" onclick="showLocationTab('map')">Map</button>
+        <button class="btn alt" type="button" role="tab" id="tab-street-button" aria-selected="false" onclick="showLocationTab('street')">Street View</button>
+        <button class="btn alt" type="button" role="tab" id="tab-photo-button" aria-selected="false" onclick="showLocationTab('photo')">Drain photo</button>
       </div>
 
-      <input type="file" id="photo-input" accept="image/*" capture="environment" hidden onchange="uploadPhoto(this.files[0])">
-      <div id="map"></div>
+      <div class="location-content" id="tab-map" role="tabpanel" aria-labelledby="tab-map-button">
+        <div id="map"></div>
+      </div>
+      <div class="location-content" id="tab-street" role="tabpanel" aria-labelledby="tab-street-button" hidden>
+        <p class="mute" id="streetview-note">Checking Street View availability…</p>
+        <iframe id="streetview-frame" title="Google Street View of this drain site" loading="lazy" referrerpolicy="no-referrer-when-downgrade" hidden></iframe>
+        <div class="admin-heading" id="heading-controls" hidden>
+          <label for="street-heading">View direction (0–359.99°)
+            <input id="street-heading" type="number" min="0" max="359.99" step="0.01" value="0">
+          </label>
+          <button class="btn alt" type="button" onclick="saveHeading()">Save direction</button>
+        </div>
+      </div>
+      <div class="location-content" id="tab-photo" role="tabpanel" aria-labelledby="tab-photo-button" hidden>
+        <button type="button" id="upload-photo-btn" class="btn alt" hidden onclick="$('photo-input').click()">+ Upload drain photo</button>
+        <input type="file" id="photo-input" accept="image/*" capture="environment" hidden onchange="uploadPhoto(this.files[0])">
+        <div class="photo-box" id="photo-box">
+          <img id="site-photo" alt="Drain site photo" onclick="openLightbox(this.src)">
+          <button type="button" id="delete-photo-btn" class="photo-del" hidden onclick="deletePhoto()">Delete photo</button>
+        </div>
+        <p class="mute" id="photo-empty">No drain photo has been added.</p>
+      </div>
     </section>
 
     <section class="panel nodes-panel">
@@ -421,6 +468,15 @@
     </section>
 
     <section class="panel acts" id="acts"></section>
+    <section class="panel activity-panel">
+      <h2>Activity log</h2>
+      <form id="activity-form" onsubmit="addActivityNote(event)">
+        <label for="activity-note">Add a site note</label>
+        <textarea id="activity-note" maxlength="2000" placeholder="Record an observation or update"></textarea>
+        <button class="btn alt" type="submit">Add note</button>
+      </form>
+      <div id="activity-list" aria-live="polite"></div>
+    </section>
     <section class="panel danger-zone" id="danger-zone" hidden>
       <h2>Danger zone</h2>
       <p class="mute danger-copy">Deleting this site permanently removes its readings, sensors, and history.</p>
@@ -469,6 +525,24 @@
     const id = new URLSearchParams(location.search).get('id');
     const B = '/api/sites/' + encodeURIComponent(id);
     let me, chart, map, readings = [], chartRangeHours = 720, readingsLoadedRange = null;
+    let streetViewLoaded = false;
+
+    function lastSeenForNode(node, latest) {
+      const candidates = [
+        node.last_seen,
+        node.latest_reading_time,
+        latest && latest.node_id === node.node_id ? latest.time : null,
+      ].filter(Boolean);
+      return candidates.sort((a, b) => new Date(b) - new Date(a))[0] || null;
+    }
+
+    function getSensorState(node, latest) {
+      if (node.mode === 'charging') return { label: 'Charging', icon: '↻', className: 'chg' };
+      const seenAt = lastSeenForNode(node, latest);
+      if (!seenAt) return { label: 'Awaiting first reading', icon: '◷', className: 'awaiting' };
+      if (isStale(seenAt)) return { label: 'No signal', icon: '!', className: 'offline' };
+      return { label: 'Monitoring', icon: '✓', className: 'op' };
+    }
 
     function fmtBat(mv) {
       if (mv == null) return 'No data';
@@ -483,11 +557,13 @@
       if (s.image_url) {
         $('site-photo').src = s.image_url;
         $('photo-box').style.display = 'block';
+        $('photo-empty').hidden = true;
         if (me && me.role === 'admin') {
           $('delete-photo-btn').hidden = false;
         }
       } else {
         $('photo-box').style.display = 'none';
+        $('photo-empty').hidden = false;
         $('site-photo').removeAttribute('src');
       }
 
@@ -497,20 +573,26 @@
       $('gmaps-btn').href = `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}`;
       $('waze-btn').href = `https://waze.com/ul?ll=${s.lat},${s.lon}&navigate=yes`;
 
-      const ok = l && l.tof_mm >= 0;
+      const distance = Number(l && l.tof_mm);
+      const ok = Boolean(l) && Number.isFinite(distance) && distance >= 0;
       const p = ok ? pct(l.tof_mm, s) : null;
       const t = tone(p);
-      const lastReadingStale = !l || isStale(l.time);
+      const readingFresh = Boolean(ok && !isStale(l.time));
+      const lastReadingStale = !readingFresh;
+      const hasReported = d.nodes.some(node => lastSeenForNode(node, l)) || Boolean(l && l.time);
+      const siteState = readingFresh ? 'fresh' : hasReported ? 'unknown' : 'awaiting';
 
       $('pc').textContent = ok ? Math.round(p) + '%' : '–';
       $('gf').style.height = (p || 0) + '%';
       $('gf').style.setProperty('--c', t.c);
 
-      $('st').textContent = lastReadingStale
-        ? (l && ok ? `? No recent reading · last known ${Math.round(p)}% full` : '? No recent sensor reading')
-        : l ? (ok ? `${p >= 80 ? '●' : p >= 50 ? '⚠' : '✓'} ${t.w}` : '⚠ Sensor reading needs checking')
-          : 'Waiting for the first reading';
-      $('st').className = 'sl ' + (lastReadingStale ? 'warn' : t.k);
+      $('st').textContent = siteState === 'unknown'
+        ? (ok ? `? Unknown · no fresh reading; last known ${Math.round(p)}% full` : '? Unknown · no fresh reading')
+        : siteState === 'awaiting'
+          ? '◷ Awaiting first reading'
+          : ok ? `${p >= 80 ? '●' : p >= 50 ? '⚠' : '✓'} ${t.w}` : '⚠ Sensor reading needs checking';
+      $('st').className = 'sl ' + (siteState === 'fresh' ? t.k : 'mute');
+      $('gw').style.setProperty('--c', siteState === 'fresh' ? t.c : '#8795a1');
 
       const primaryNode = d.nodes.find(n => l && n.node_id === l.node_id) || d.nodes[0];
       const latestMv = primaryNode?.battery_mv ?? l?.battery_mv ?? null;
@@ -524,7 +606,7 @@
         : '–';
       $('rain').textContent = l ? (l.rain ? 'Raining' : 'Dry') : '–';
       $('bat').textContent = fmtBat(latestMv);
-      $('rssi').textContent = l ? Math.round(l.rssi) + ' dBm' : '–';
+      $('rssi').textContent = l && l.rssi != null ? Math.round(l.rssi) + ' dBm' : 'No data';
       $('upd').textContent = l
         ? `${relativeTime(l.time)} · ${new Date(l.time).toLocaleString()} from ${l.node_id}`
         : 'No reading received yet';
@@ -534,7 +616,10 @@
       $('pred').textContent = left(d.prediction && d.prediction.predicted_hours_remaining);
       const clearedAfterReading = d.lastClear && l && new Date(d.lastClear.cleared_at) > new Date(l.time);
       const warning = $('sensor-warning');
-      if (clearedAfterReading) {
+      if (d.lastClear && d.lastClear.verification_status === 'needs_review') {
+        warning.textContent = 'Level didn’t drop, verify cleaning.';
+        warning.hidden = false;
+      } else if (clearedAfterReading) {
         warning.textContent = 'No sensor reading has arrived since this site was marked as cleared. Check that the sensor is online.';
         warning.hidden = false;
       } else if (lastReadingStale) {
@@ -547,37 +632,28 @@
       }
 
       $('nodes').innerHTML = d.nodes.map(n => {
-        const isCharging = n.mode === 'charging';
-        const nextMode = isCharging ? 'operational' : 'charging';
-        const modeBtn = me && me.role === 'admin'
-          ? `<button class="btn alt" title="${isCharging ? 'ESP-NOW charging mode' : 'LoRa monitoring mode'}" onclick="switchMode('${esc(n.node_id)}','${nextMode}')">
-               ${isCharging ? 'Resume monitoring' : 'Pause monitoring to recharge'}
-             </button>`
-          : '';
-        const tareBtn = me && me.role === 'admin'
-          ? `<button class="btn alt" title="Technical term: tare. Sets the current sensor distance as its baseline." onclick="tareNode('${esc(n.node_id)}')">Set sensor baseline</button>`
-          : '';
         const relativeHeight = l && l.node_id === n.node_id && n.tare_mm != null
           ? `${Math.max(0, Number(n.tare_mm) - Number(l.tof_mm))} mm since baseline`
           : n.tare_mm != null ? `Baseline set at ${n.tare_mm} mm` : '';
         const nodeReading = l && l.node_id === n.node_id ? l : null;
         const nodeBattery = n.battery_mv ?? (nodeReading && nodeReading.battery_mv);
-        const nodeSeen = n.last_seen || (nodeReading && nodeReading.time);
+        const nodeSeen = lastSeenForNode(n, nodeReading || l);
         const staleNode = isStale(nodeSeen);
+        const sensorStatus = getSensorState(n, nodeReading || l);
 
         return `
           <div class="node">
             <div>
               <strong>Sensor ${esc(n.node_id)}</strong>
               ${n.device_id != null ? `<span class="mute">(ID #${n.device_id})</span>` : ''}
-              <span class="badge ${isCharging ? 'chg' : 'op'}">${isCharging ? 'Charging' : 'Monitoring'}</span>
-              ${staleNode ? `<div class="last-seen-warning">Last seen: ${nodeSeen ? `${esc(relativeTime(nodeSeen))} · ${new Date(nodeSeen).toLocaleString()}` : 'Not seen yet'}</div>` : `<div class="mute">Last seen: ${esc(relativeTime(nodeSeen))}</div>`}
+              <span class="badge ${sensorStatus.className}">${sensorStatus.icon} ${sensorStatus.label}</span>
+              ${staleNode ? `<div class="last-seen-warning">${nodeSeen ? `Last seen: ${esc(relativeTime(nodeSeen))} · ${new Date(nodeSeen).toLocaleString()}` : 'Awaiting first reading'}</div>` : `<div class="mute">Last seen: ${esc(relativeTime(nodeSeen))} · ${new Date(nodeSeen).toLocaleString()}</div>`}
               <div class="mute">Battery: ${esc(fmtBat(nodeBattery))}</div>
               ${relativeHeight ? `<div class="mute">Debris buildup: ${esc(relativeHeight)}</div>` : ''}
             </div>
-            <div style="display:flex;gap:.4rem;flex-wrap:wrap">${modeBtn}${tareBtn}</div>
           </div>`;
       }).join('') || '<p class="mute">No nodes registered here yet.</p>';
+      renderActivity(d.activity || []);
 
       if (!map) {
         map = L.map('map').setView([s.lat, s.lon], 16);
@@ -586,6 +662,23 @@
         }).addTo(map);
         L.marker([s.lat, s.lon]).addTo(map);
       }
+    }
+
+    function renderActivity(items) {
+      $('activity-list').innerHTML = items.map(item => {
+        const type = item.activity_type === 'cleared' ? 'Marked as cleared'
+          : item.activity_type === 'assigned' ? `Assigned to ${item.cleaner_name || 'cleaner'}`
+            : 'Note';
+        const photo = item.photo_url
+          ? `<a href="${esc(item.photo_url)}" target="_blank" rel="noopener"><img class="activity-photo" src="${esc(item.photo_url)}" alt="Photo attached to site activity"></a>`
+          : '';
+        return `<article class="activity-item">
+          <strong>${esc(type)}</strong>
+          <div class="mute">${esc(item.actor)} · ${esc(relativeTime(item.created_at))} · ${esc(new Date(item.created_at).toLocaleString())}</div>
+          ${item.note ? `<p>${esc(item.note)}</p>` : ''}
+          ${photo}
+        </article>`;
+      }).join('') || '<p class="mute">No activity recorded yet.</p>';
     }
 
     async function switchMode(nodeId, mode) {
@@ -636,6 +729,52 @@
 
     function closeLightbox() {
       $('lightbox').classList.remove('on');
+    }
+
+    function showLocationTab(tab) {
+      ['map', 'street', 'photo'].forEach(name => {
+        const selected = name === tab;
+        $(`tab-${name}`).hidden = !selected;
+        $(`tab-${name}-button`).setAttribute('aria-selected', String(selected));
+      });
+      if (tab === 'map' && map) setTimeout(() => map.invalidateSize(), 50);
+      if (tab === 'street' && !streetViewLoaded) loadStreetView();
+    }
+
+    async function loadStreetView() {
+      streetViewLoaded = true;
+      $('streetview-note').textContent = 'Checking Street View availability…';
+      $('streetview-note').hidden = false;
+      $('streetview-frame').hidden = true;
+      try {
+        const result = await j(B + '/streetview');
+        if (!result.available) {
+          $('streetview-note').textContent = result.message || 'No Street View available here.';
+          return;
+        }
+        $('streetview-frame').src = result.embedUrl;
+        $('streetview-frame').hidden = false;
+        $('streetview-note').hidden = true;
+      } catch (error) {
+        $('streetview-note').hidden = false;
+        $('streetview-note').textContent = error.message;
+      }
+    }
+
+    async function saveHeading() {
+      const heading = Number($('street-heading').value);
+      if (!Number.isFinite(heading) || heading < 0 || heading >= 360) {
+        toast('Heading must be between 0 and 359.99 degrees.');
+        return;
+      }
+      try {
+        await j(B + '/heading', { heading }, 'PATCH');
+        streetViewLoaded = false;
+        await loadStreetView();
+        toast('Street View direction saved.');
+      } catch (error) {
+        toast(error.message);
+      }
     }
 
     document.addEventListener('keydown', e => {
@@ -691,16 +830,30 @@
       window.currentSite = s;
       const cutoff = Date.now() - chartRangeHours * 60 * 60 * 1000;
       const visible = r.filter(x => new Date(x.time).getTime() >= cutoff);
-      const lb = visible.map(x => {
-        const date = new Date(x.time);
-        return chartRangeHours <= 24
-          ? date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-          : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+      const lb = visible.map((reading, index) => {
+        const date = new Date(reading.time);
+        if (chartRangeHours <= 24) {
+          return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        }
+        const previous = index > 0 ? new Date(visible[index - 1].time) : null;
+        const isNewDay = !previous || date.toDateString() !== previous.toDateString();
+        return isNewDay
+          ? date.toLocaleDateString([], { month: 'short', day: 'numeric' })
+          : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
       });
-      const dt = visible.map(x => x.tof_mm >= 0 ? x.tof_mm : null);
+      const maxPlausibleDistance = Math.max(800, Number(s.empty_mm || 500) * 1.5);
+      const zeroCount = visible.filter(reading => Number(reading.tof_mm) === 0).length;
+      const outlierCount = visible.filter(reading => Number(reading.tof_mm) > maxPlausibleDistance).length;
+      const dt = visible.map(reading => {
+        const value = Number(reading.tof_mm);
+        return value >= 0 && value <= maxPlausibleDistance ? value : null;
+      });
       const threshold = s.full_mm ?? 50;
-      $('chart-note').textContent = visible.some(x => x.tof_mm === 0)
-        ? 'Red markers show 0 mm readings; check the sensor if these are unexpected.'
+      const notes = [];
+      if (zeroCount) notes.push(`${zeroCount} zero-mm ${zeroCount === 1 ? 'reading is' : 'readings are'} flagged in red.`);
+      if (outlierCount) notes.push(`${outlierCount} extreme ${outlierCount === 1 ? 'reading is' : 'readings are'} hidden as likely outliers.`);
+      $('chart-note').textContent = notes.length
+        ? `${notes.join(' ')} Verify these sensor values.`
         : visible.length ? ''
           : r.length
             ? `No readings in this range. The latest is ${relativeTime(r[r.length - 1].time)}; try a wider range.`
@@ -762,10 +915,17 @@
       try {
         const d = await j(B);
         show(d);
+        $('street-heading').value = d.site.heading ?? 0;
+        $('heading-controls').hidden = me.role !== 'admin';
+        if (!streetViewLoaded) loadStreetView();
         window.currentSite = d.site;
         await updateReadings(readingsLoadedRange !== chartRangeHours);
       } catch (x) {
         toast(x.message);
+        if (!window.currentSite) {
+          $('sensor-warning').innerHTML = `${esc(x.message)} <button class="btn alt" type="button" onclick="refresh()">Retry</button>`;
+          $('sensor-warning').hidden = false;
+        }
       }
     }
        let allCleaners = [];
@@ -773,16 +933,11 @@
 
     async function openAssignModal() {
       try {
-        const users = await j('/api/users');
-        allCleaners = users.filter(u => u.role === 'cleaner');
-        if (!allCleaners.length) return toast('No cleaner accounts registered yet.');
-
-        const areas = [...new Set(allCleaners.map(u => u.deployment_area || 'Unassigned'))].sort();
-        $('area-filter').innerHTML =
-          '<option value="">All Areas (' + allCleaners.length + ')</option>' +
-          areas.map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join('');
+        allCleaners = await j('/api/cleaners');
+        if (!allCleaners.length) return toast('Add a cleaner contact on the Cleaners page first.');
 
         selectedCleanerId = null;
+        $('area-filter').parentElement.hidden = true;
         $('confirm-assign-btn').disabled = true;
         renderCleanerList();
         $('assign-modal').classList.add('on');
@@ -796,10 +951,7 @@
     }
 
     function renderCleanerList() {
-      const area = $('area-filter').value;
-      const filtered = area
-        ? allCleaners.filter(u => (u.deployment_area || 'Unassigned') === area)
-        : allCleaners;
+      const filtered = allCleaners;
 
       if (!filtered.length) {
         $('cleaner-list').innerHTML = '<p class="mute" style="padding:1rem">No cleaners in this area.</p>';
@@ -809,23 +961,21 @@
         return;
       }
 
-      if (!filtered.some(u => u.user_id === selectedCleanerId)) {
-        selectedCleanerId = filtered[0].user_id;
+      if (!filtered.some(u => u.cleaner_id === selectedCleanerId)) {
+        selectedCleanerId = filtered[0].cleaner_id;
       }
 
       $('cleaner-list').innerHTML = filtered.map(u => {
-        const displayName = u.full_name || u.username;
+        const displayName = u.name;
         const initials = displayName.slice(0, 2).toUpperCase();
-        const thumb = u.avatar_url
-          ? `<img class="avatar-sm" src="${esc(u.avatar_url)}" alt="${esc(displayName)}">`
-          : `<div class="avatar-sm">${esc(initials)}</div>`;
+        const thumb = `<div class="avatar-sm">${esc(initials)}</div>`;
 
         return `
-          <div class="cleaner-item ${u.user_id === selectedCleanerId ? 'active' : ''}" onclick="selectCleaner(${u.user_id})">
+          <div class="cleaner-item ${u.cleaner_id === selectedCleanerId ? 'active' : ''}" onclick="selectCleaner(${u.cleaner_id})">
             ${thumb}
             <div style="min-width:0">
               <div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(displayName)}</div>
-              <div class="mute" style="font-size:.78rem">${esc(u.deployment_area || 'Unassigned')} · ${u.active_tasks || 0} active</div>
+              <div class="mute">${esc(u.phone)}${u.email ? ` · ${esc(u.email)}` : ''}</div>
             </div>
           </div>`;
       }).join('');
@@ -838,24 +988,21 @@
       $('confirm-assign-btn').disabled = false;
       if (reRender) renderCleanerList();
 
-      const u = allCleaners.find(x => x.user_id === userId);
+      const u = allCleaners.find(x => x.cleaner_id === userId);
       if (!u) return;
-      const displayName = u.full_name || u.username;
+      const displayName = u.name;
       const initials = displayName.slice(0, 2).toUpperCase();
-      const photo = u.avatar_url
-        ? `<img class="avatar-lg" src="${esc(u.avatar_url)}" alt="${esc(displayName)}">`
-        : `<div class="avatar-lg">${esc(initials)}</div>`;
+      const photo = `<div class="avatar-lg">${esc(initials)}</div>`;
 
       $('cleaner-profile').innerHTML = `
         ${photo}
         <strong style="font-size:1.1rem">${esc(displayName)}</strong>
-        <span class="mute" style="font-size:.85rem">@${esc(u.username)}</span>
-        <span class="badge op" style="margin:.5rem 0">${esc(u.deployment_area || 'Unassigned')}</span>
-        <div class="mute" style="font-size:.85rem;margin-top:.2rem">
-          Contact: <strong>${esc(u.contact_number || 'Not provided')}</strong>
+        <span class="badge op" style="margin:.5rem 0">Cleaner contact</span>
+        <div class="mute" style="margin-top:.2rem">
+          Phone: <strong>${esc(u.phone)}</strong>
         </div>
-        <div class="mute" style="font-size:.85rem;margin-top:.2rem">
-          Active assignments: <strong>${u.active_tasks || 0}</strong>
+        <div class="mute" style="margin-top:.2rem">
+          Email: <strong>${esc(u.email || 'Not provided')}</strong>
         </div>
       `;
     }
@@ -863,23 +1010,60 @@
     async function confirmAssign() {
       if (!selectedCleanerId) return;
       try {
-        await j(B + '/assign', { assignedTo: selectedCleanerId });
-        const u = allCleaners.find(x => x.user_id === selectedCleanerId);
-        toast('Assigned to ' + (u?.full_name || u?.username || 'cleaner') + '.');
+        const result = await j(B + '/cleaner-assignments', { cleanerId: selectedCleanerId });
+        const u = allCleaners.find(x => x.cleaner_id === selectedCleanerId);
+        toast(result.delivery === 'failed'
+          ? result.notificationError
+          : result.delivery === 'unavailable'
+            ? `Assigned to ${u?.name || 'cleaner'}, but add SMTP or Twilio settings to send a notification.`
+            : `Assigned to ${u?.name || 'cleaner'} by ${result.delivery}.`);
         closeAssignModal();
+        await refresh();
       } catch (x) {
         toast(x.message);
       }
     }
 
-    async function markCleared() {
-      if (!confirm('Log this site as cleared now? This records the completed cleanup.')) return;
+    function markCleared(open = true) {
+      $('clear-form').hidden = !open;
+      if (!open) $('clear-form').reset();
+      if (open) $('clear-note').focus();
+    }
+
+    async function submitClear(event) {
+      event.preventDefault();
+      const formData = new FormData();
+      const note = $('clear-note').value.trim();
+      const photo = $('clear-photo').files[0];
+      if (note) formData.append('note', note);
+      if (photo) formData.append('photo', photo);
       try {
-        await j(B + '/clear', null);
+        const response = await fetch(B + '/clear', { method: 'POST', body: formData });
+        if (response.status === 401) {
+          location.href = '/login.html';
+          return;
+        }
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || response.statusText);
         toast('Marked as cleared.');
+        markCleared(false);
         await refresh();
       } catch (x) {
         toast(x.message);
+      }
+    }
+
+    async function addActivityNote(event) {
+      event.preventDefault();
+      const note = $('activity-note').value.trim();
+      if (!note) return toast('Enter a note first.');
+      try {
+        await j(B + '/activity', { note });
+        $('activity-note').value = '';
+        await refresh();
+        toast('Note added to the activity log.');
+      } catch (error) {
+        toast(error.message);
       }
     }
 
@@ -899,28 +1083,26 @@
 
       if (me.role === 'admin') {
         $('danger-zone').hidden = false;
-        mk(a, 'Add sensor', async () => {
-          const nid = prompt('Enter the sensor label (for example A1 or B2):');
-          if (!nid || !nid.trim()) return;
-          const did = prompt('Enter the numeric device ID programmed into the sensor (for example 1, 2, 3):');
+        mk(a, 'Manage devices', () => { location.href = '/devices.html'; }, 'alt');
+
+        mk(a, 'Assign a cleaner', openAssignModal, 'alt');
+        mk(a, 'Clear tagged test readings', async () => {
+          if (!confirm('Delete only readings marked as test data for this site? Existing untagged readings will be kept.')) return;
           try {
-            await j(B + '/nodes', {
-              node_id: nid.trim(),
-              device_id: did ? parseInt(did.trim(), 10) : null
-            });
-            toast('Node added.');
+            const result = await j(B + '/test-readings/clear', {});
+            toast(`Deleted ${result.deleted} tagged test ${result.deleted === 1 ? 'reading' : 'readings'}.`);
             refresh();
-          } catch (x) {
-            toast(x.message);
+          } catch (error) {
+            toast(error.message);
           }
         }, 'alt');
 
-        mk(a, 'Assign a cleaner', openAssignModal, 'alt');
-
         mk(danger, 'Delete site permanently', async () => {
-          if (!confirm('Permanently delete this site and all its readings, nodes, and history? This cannot be undone.')) return;
+          const siteName = $('nm').textContent;
+          const typedName = prompt(`This permanently deletes the site and its history.\nType "${siteName}" to confirm:`);
+          if (typedName === null) return;
           try {
-            await j(B, null, 'DELETE');
+            await j(B, { confirmName: typedName }, 'DELETE');
             location.href = '/dashboard.html';
           } catch (x) {
             toast(x.message);
@@ -937,6 +1119,12 @@
       me = await who();
       if (me.role === 'admin') {
         $('upload-photo-btn').hidden = false;
+        try {
+          const settings = await j('/api/settings');
+          window.sedrionSilentHours = settings.silent_hours;
+        } catch (error) {
+          toast(error.message);
+        }
       }
       acts();
       await refresh();

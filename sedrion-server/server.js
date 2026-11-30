@@ -4,11 +4,17 @@ const path = require('path');
 const db = require('./db');
 const auth = require('./auth');
 const mailer = require('./mailer');
+const sms = require('./sms');
 const { ensureBroker } = require('./start-broker');
 ensureBroker();   // starts Mosquitto before the listener tries to connect
 const { publishModeCommand } = require('./mqtt-listener');
 
 const app = express();
+const isProduction = process.env.NODE_ENV === 'production';
+if (isProduction && !process.env.SESSION_SECRET) {
+  throw new Error('SESSION_SECRET must be configured in production.');
+}
+if (isProduction) app.set('trust proxy', 1);
 
 const LOGIN_PAGE = '/login.html';
 const DASHBOARD_FILE = 'dashboard.html';
@@ -29,7 +35,12 @@ app.use(session({
   secret: process.env.SESSION_SECRET || 'dev-only-change-me',
   resave: false,
   saveUninitialized: false,
-  cookie: { maxAge: 1000 * 60 * 60 * 8 }
+  cookie: {
+    maxAge: 1000 * 60 * 60 * 8,
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isProduction,
+  }
 }));
 app.use(express.json());
 
@@ -43,6 +54,115 @@ app.get('/', (req, res) => {
 app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 
 const PORT = process.env.PORT || 3000;
+
+function fullnessPercent(reading, site) {
+  const distance = Number(reading && reading.tof_mm);
+  if (!reading || !Number.isFinite(distance) || distance < 0) return null;
+  const full = Number(site.full_mm ?? 50);
+  return Math.max(0, Math.min(100, (207 - distance) / (207 - full) * 100));
+}
+
+function mapsLink(site) {
+  return `https://www.google.com/maps/dir/?api=1&destination=${site.lat},${site.lon}`;
+}
+
+async function sendAdminAlert(settings, site, message, subject) {
+  const channels = [];
+  if (settings.email_alerts_enabled) {
+    if (!settings.admin_email || !mailer.isConfigured()) {
+      throw new Error('Email alerts are enabled but the admin email or SMTP is not configured.');
+    }
+    channels.push(mailer.sendAlertEmail({
+      to: settings.admin_email,
+      subject,
+      message,
+      mapsLink: mapsLink(site),
+    }));
+  }
+  if (settings.sms_alerts_enabled) {
+    if (!settings.admin_phone || !sms.isConfigured()) {
+      throw new Error('SMS alerts are enabled but the admin phone or Twilio is not configured.');
+    }
+    channels.push(sms.sendSms(settings.admin_phone, `${message} ${mapsLink(site)}`));
+  }
+  if (channels.length) await Promise.all(channels);
+}
+
+async function evaluateAlerts() {
+  const rawSettings = await db.getDashboardSettings();
+  const settings = {
+    fill_threshold: Number(rawSettings.fill_threshold ?? 80),
+    silent_hours: Number(rawSettings.silent_hours ?? 24),
+    low_battery_mv: Number(rawSettings.low_battery_mv ?? 3150),
+    email_alerts_enabled: rawSettings.email_alerts_enabled === true,
+    sms_alerts_enabled: rawSettings.sms_alerts_enabled === true,
+    admin_email: rawSettings.admin_email || process.env.ADMIN_NOTIFICATION_EMAIL || null,
+    admin_phone: rawSettings.admin_phone || process.env.ADMIN_NOTIFICATION_PHONE || null,
+  };
+  if (!settings.email_alerts_enabled && !settings.sms_alerts_enabled) return;
+
+  for (const { site, latest, nodes } of await db.getAlertCandidates()) {
+    const readingPercent = fullnessPercent(latest, site);
+    const latestIsFresh = latest && Date.now() - new Date(latest.time).getTime() <= settings.silent_hours * 3600000;
+    const fillKey = `${site.site_id}:fill`;
+    if (latestIsFresh && readingPercent != null && readingPercent >= settings.fill_threshold) {
+      if (await db.claimAlert(fillKey, site.site_id, 'fill', 24)) {
+        try {
+          await sendAdminAlert(
+            settings,
+            site,
+            `${site.name} is ${Math.round(readingPercent)}% full and needs attention.`,
+            `Sedrion alert: ${site.name} needs clearing`
+          );
+        } catch (err) {
+          await db.clearAlertState(fillKey);
+          throw err;
+        }
+      }
+    } else if (latestIsFresh && readingPercent != null) {
+      await db.clearAlertState(fillKey);
+    }
+
+    for (const node of nodes) {
+      const seenAtCandidates = [
+        node.last_seen,
+        node.latest_reading_time,
+        latest && latest.node_id === node.node_id ? latest.time : null,
+      ].filter(Boolean);
+      const seenAt = seenAtCandidates.sort((a, b) => new Date(b) - new Date(a))[0] || null;
+      const silentKey = `${site.site_id}:silent:${node.node_id}`;
+      const lowBatteryKey = `${site.site_id}:battery:${node.node_id}`;
+      const age = seenAt ? Date.now() - new Date(seenAt).getTime() : null;
+      if (age != null && age > settings.silent_hours * 3600000) {
+        if (await db.claimAlert(silentKey, site.site_id, 'silent', 24)) {
+          try {
+            await sendAdminAlert(settings, site, `Sensor ${node.node_id} at ${site.name} has been silent for more than ${settings.silent_hours} hours.`, `Sedrion alert: Sensor offline at ${site.name}`);
+          } catch (err) {
+            await db.clearAlertState(silentKey);
+            throw err;
+          }
+        }
+      } else {
+        await db.clearAlertState(silentKey);
+      }
+
+      const batteryLow = age != null && age <= settings.silent_hours * 3600000 &&
+        node.battery_mv != null && Number(node.battery_mv) < settings.low_battery_mv;
+      if (batteryLow) {
+        if (await db.claimAlert(lowBatteryKey, site.site_id, 'low_battery', 24)) {
+          try {
+            await sendAdminAlert(settings, site, `Sensor ${node.node_id} at ${site.name} has low battery (${Math.round(node.battery_mv)} mV).`, `Sedrion alert: Low sensor battery at ${site.name}`);
+          } catch (err) {
+            await db.clearAlertState(lowBatteryKey);
+            throw err;
+          }
+        }
+      } else {
+        await db.clearAlertState(lowBatteryKey);
+      }
+    }
+  }
+}
 
 async function start() {
   // ---------- Startup checks ----------
@@ -296,6 +416,149 @@ async function start() {
     res.json(updated);
   });
 
+  app.get('/api/cleaners', auth.requireAdmin, async (req, res) => {
+    try {
+      res.json(await db.listCleaners());
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to load cleaner contacts.' });
+    }
+  });
+
+  app.post('/api/cleaners', auth.requireAdmin, async (req, res) => {
+    const name = String(req.body.name || '').trim();
+    const phone = String(req.body.phone || '').trim();
+    const email = String(req.body.email || '').trim().toLowerCase() || null;
+    if (!name || !phone) return res.status(400).json({ error: 'Name and phone are required.' });
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Enter a valid email address.' });
+    }
+    try {
+      res.status(201).json(await db.createCleaner({ name, phone, email }));
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to add cleaner contact.' });
+    }
+  });
+
+  app.patch('/api/cleaners/:cleanerId', auth.requireAdmin, async (req, res) => {
+    const name = String(req.body.name || '').trim();
+    const phone = String(req.body.phone || '').trim();
+    const email = String(req.body.email || '').trim().toLowerCase() || null;
+    if (!name || !phone) return res.status(400).json({ error: 'Name and phone are required.' });
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Enter a valid email address.' });
+    }
+    try {
+      const cleaner = await db.updateCleaner(req.params.cleanerId, { name, phone, email });
+      if (!cleaner) return res.status(404).json({ error: 'Cleaner not found.' });
+      res.json(cleaner);
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to update cleaner contact.' });
+    }
+  });
+
+  app.delete('/api/cleaners/:cleanerId', auth.requireAdmin, async (req, res) => {
+    try {
+      const deleted = await db.deleteCleaner(req.params.cleanerId);
+      if (!deleted) return res.status(404).json({ error: 'Cleaner not found.' });
+      res.json({ success: true });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to remove cleaner contact.' });
+    }
+  });
+
+  app.get('/api/settings', auth.requireAdmin, async (req, res) => {
+    try {
+      const settings = await db.getDashboardSettings();
+      res.json({
+        fill_threshold: Number(settings.fill_threshold ?? 80),
+        silent_hours: Number(settings.silent_hours ?? 24),
+        low_battery_mv: Number(settings.low_battery_mv ?? 3150),
+        email_alerts_enabled: settings.email_alerts_enabled === true,
+        sms_alerts_enabled: settings.sms_alerts_enabled === true,
+        admin_email: settings.admin_email || '',
+        admin_phone: settings.admin_phone || '',
+        email_configured: mailer.isConfigured(),
+        sms_configured: sms.isConfigured(),
+      });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to load settings.' });
+    }
+  });
+
+  app.put('/api/settings', auth.requireAdmin, async (req, res) => {
+    const fillThreshold = Number(req.body.fill_threshold);
+    const silentHours = Number(req.body.silent_hours);
+    const lowBatteryMv = Number(req.body.low_battery_mv);
+    const email = String(req.body.admin_email || '').trim().toLowerCase();
+    const phone = String(req.body.admin_phone || '').trim();
+    const emailEnabled = req.body.email_alerts_enabled === true;
+    const smsEnabled = req.body.sms_alerts_enabled === true;
+    if (!Number.isInteger(fillThreshold) || fillThreshold < 50 || fillThreshold > 100) {
+      return res.status(400).json({ error: 'Fullness alert threshold must be between 50 and 100%.' });
+    }
+    if (!Number.isInteger(silentHours) || silentHours < 1 || silentHours > 720) {
+      return res.status(400).json({ error: 'Silent sensor alert must be between 1 and 720 hours.' });
+    }
+    if (!Number.isInteger(lowBatteryMv) || lowBatteryMv < 1000 || lowBatteryMv > 6000) {
+      return res.status(400).json({ error: 'Low-battery threshold must be between 1000 and 6000 mV.' });
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Enter a valid admin email address.' });
+    }
+    if (emailEnabled && (!email || !mailer.isConfigured())) {
+      return res.status(400).json({ error: 'Configure SMTP_USER, SMTP_PASS, and an admin email before enabling email alerts.' });
+    }
+    if (smsEnabled && !/^\+[1-9]\d{7,14}$/.test(phone)) {
+      return res.status(400).json({ error: 'Enter the admin phone in international format (for example, +639...).' });
+    }
+    if (smsEnabled && !sms.isConfigured()) {
+      return res.status(400).json({ error: 'Configure Twilio credentials before enabling SMS alerts.' });
+    }
+    try {
+      const settings = await db.updateDashboardSettings({
+        fill_threshold: fillThreshold,
+        silent_hours: silentHours,
+        low_battery_mv: lowBatteryMv,
+        email_alerts_enabled: emailEnabled,
+        sms_alerts_enabled: smsEnabled,
+        admin_email: email || null,
+        admin_phone: phone || null,
+      });
+      res.json({
+        ...settings,
+        email_configured: mailer.isConfigured(),
+        sms_configured: sms.isConfigured(),
+      });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to save settings.' });
+    }
+  });
+
+  app.get('/api/reports', auth.requireAdmin, async (req, res) => {
+    try {
+      const rows = await db.getSiteReports();
+      if (req.query.format === 'csv') {
+        const quote = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
+        const csv = [
+          ['Site', 'Cleanings in last 30 days', 'Average estimated hours to full'],
+          ...rows.map(row => [row.name, row.cleanings_30d, row.avg_hours_to_full_30d]),
+        ].map(row => row.map(quote).join(',')).join('\r\n');
+        res.type('text/csv').attachment('sedrion-reports.csv').send(csv);
+        return;
+      }
+      res.json(rows);
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to generate reports.' });
+    }
+  });
+
   // ---------- Sites ----------
   app.get('/api/sites', auth.requireLogin, async (req, res) => {
     try {
@@ -328,13 +591,14 @@ async function start() {
       if (isNaN(id)) return res.status(400).json({ error: 'Invalid site id' });
       const site = await db.getSiteById(id);
       if (!site) return res.status(404).json({ error: 'Site not found' });
-      const [latest, prediction, lastClear, nodes] = await Promise.all([
+      const [latest, prediction, lastClear, nodes, activity] = await Promise.all([
         db.getLatestReadingForSite(id),
         db.getLatestPredictionForSite(id),
         db.getLastClearForSite(id),
         db.getNodesForSite(id),
+        db.getSiteActivity(id),
       ]);
-      res.json({ site, latest: latest || null, prediction: prediction || null, lastClear: lastClear || null, nodes });
+      res.json({ site, latest: latest || null, prediction: prediction || null, lastClear: lastClear || null, nodes, activity });
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'Failed to fetch site' });
@@ -360,15 +624,108 @@ async function start() {
     }
   });
 
-  // ---------- Mark cleared ----------
-  app.post('/api/sites/:siteId/clear', auth.requireLogin, async (req, res) => {
+  app.get('/api/sites/:siteId/streetview', auth.requireLogin, async (req, res) => {
     try {
+      const site = await db.getSiteById(req.params.siteId);
+      if (!site) return res.status(404).json({ error: 'Site not found' });
+      const key = process.env.GOOGLE_MAPS_API_KEY;
+      if (!key) {
+        return res.json({ available: false, status: 'NOT_CONFIGURED', message: 'Street View is not configured.' });
+      }
+
+      const location = `${site.lat},${site.lon}`;
+      const metadataUrl = new URL('https://maps.googleapis.com/maps/api/streetview/metadata');
+      metadataUrl.searchParams.set('location', location);
+      metadataUrl.searchParams.set('key', key);
+      const response = await fetch(metadataUrl);
+      if (!response.ok) throw new Error(`Street View metadata returned ${response.status}`);
+      const metadata = await response.json();
+      if (metadata.status !== 'OK') {
+        return res.json({ available: false, status: metadata.status, message: 'No Street View available here.' });
+      }
+
+      const embedUrl = new URL('https://www.google.com/maps/embed/v1/streetview');
+      embedUrl.searchParams.set('key', key);
+      embedUrl.searchParams.set('location', location);
+      embedUrl.searchParams.set('heading', String(site.heading ?? 0));
+      embedUrl.searchParams.set('fov', '80');
+      res.json({ available: true, embedUrl: embedUrl.toString(), panoId: metadata.pano_id });
+    } catch (err) {
+      console.error('[STREET VIEW ERROR]', err);
+      res.status(502).json({ error: 'Could not check Street View availability.' });
+    }
+  });
+
+  app.patch('/api/sites/:siteId/heading', auth.requireAdmin, async (req, res) => {
+    const heading = req.body.heading == null || req.body.heading === '' ? null : Number(req.body.heading);
+    if (heading !== null && (!Number.isFinite(heading) || heading < 0 || heading >= 360)) {
+      return res.status(400).json({ error: 'Heading must be between 0 and 359.99 degrees.' });
+    }
+    try {
+      const updated = await db.updateSiteHeading(req.params.siteId, heading);
+      if (!updated) return res.status(404).json({ error: 'Site not found' });
+      res.json(updated);
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to update Street View direction.' });
+    }
+  });
+
+  app.post('/api/sites/:siteId/test-readings/clear', auth.requireAdmin, async (req, res) => {
+    try {
+      const site = await db.getSiteById(req.params.siteId);
+      if (!site) return res.status(404).json({ error: 'Site not found' });
+      const deleted = await db.deleteTestReadingsForSite(site.site_id);
+      res.json({ deleted });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to clear tagged test readings.' });
+    }
+  });
+
+  app.post('/api/sites/:siteId/activity', auth.requireLogin, async (req, res) => {
+    const note = String(req.body.note || '').trim();
+    if (!note) return res.status(400).json({ error: 'A note is required.' });
+    try {
+      const activity = await db.addSiteNote({
+        siteId: req.params.siteId,
+        actor: req.session.user.username,
+        note: note.slice(0, 2000),
+      });
+      res.json(activity);
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to add site note.' });
+    }
+  });
+
+  // ---------- Mark cleared ----------
+  app.post('/api/sites/:siteId/clear', auth.requireLogin, upload.single('photo'), async (req, res) => {
+    let photoPath = null;
+    try {
+      const note = String(req.body.note || '').trim().slice(0, 2000) || null;
+      let photoUrl = null;
+      if (req.file) {
+        const extByMime = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
+        const ext = extByMime[req.file.mimetype];
+        if (!ext) {
+          fs.unlinkSync(req.file.path);
+          return res.status(400).json({ error: 'Use a JPEG, PNG, or WebP photo.' });
+        }
+        const filename = `clear_${crypto.randomUUID()}${ext}`;
+        photoPath = path.join(uploadDir, filename);
+        fs.renameSync(req.file.path, photoPath);
+        photoUrl = `/uploads/${filename}`;
+      }
       const event = await db.insertClearEvent({
         siteId: req.params.siteId,
-        clearedBy: req.session.user.username
+        clearedBy: req.session.user.username,
+        note,
+        photoUrl,
       });
       res.json(event);
     } catch (err) {
+      if (photoPath && fs.existsSync(photoPath)) fs.unlinkSync(photoPath);
       console.error(err);
       res.status(500).json({ error: 'Failed to log clear event' });
     }
@@ -388,6 +745,65 @@ async function start() {
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'Failed to create assignment' });
+    }
+  });
+
+  app.post('/api/sites/:siteId/cleaner-assignments', auth.requireAdmin, async (req, res) => {
+    const cleanerId = Number(req.body.cleanerId);
+    if (!Number.isInteger(cleanerId) || cleanerId < 1) {
+      return res.status(400).json({ error: 'Choose a cleaner from the contacts list.' });
+    }
+    try {
+      const site = await db.getSiteById(req.params.siteId);
+      if (!site) return res.status(404).json({ error: 'Site not found.' });
+      const cleaner = await db.getCleanerById(cleanerId);
+      if (!cleaner) return res.status(404).json({ error: 'Cleaner not found.' });
+      const assignment = await db.assignCleaner({
+        siteId: site.site_id,
+        cleanerId,
+        assignedBy: req.session.user.username,
+      });
+      const latest = await db.getLatestReadingForSite(site.site_id);
+      const settings = await db.getDashboardSettings();
+      const silentHours = Number(settings.silent_hours ?? 24);
+      const readingFresh = latest && Date.now() - new Date(latest.time).getTime() <= silentHours * 3600000;
+      const fullness = readingFresh ? fullnessPercent(latest, site) : null;
+      const urgency = fullness == null ? 'No current sensor reading'
+        : fullness >= 80 ? 'Needs clearing'
+          : fullness >= 50 ? 'Getting full'
+            : 'Normal';
+      const locationLink = mapsLink(site);
+      let delivery = 'unavailable';
+      let notificationError = null;
+      try {
+        if (cleaner.email && mailer.isConfigured()) {
+          await mailer.sendDispatchEmail({
+            to: cleaner.email,
+            cleanerName: cleaner.name,
+            siteName: site.name,
+            urgency,
+            mapsLink: locationLink,
+          });
+          delivery = 'email';
+        } else if (sms.isConfigured()) {
+          await sms.sendSms(
+            cleaner.phone,
+            `Sedrion: ${site.name} assigned to you. Status: ${urgency}. Map: ${locationLink}`
+          );
+          delivery = 'sms';
+        }
+      } catch (notifyErr) {
+        console.error('[ASSIGNMENT NOTIFICATION ERROR]', notifyErr);
+        delivery = 'failed';
+        notificationError = 'Assignment was saved, but its notification could not be sent.';
+      }
+      if (delivery === 'unavailable') {
+        console.warn(`[ASSIGNMENT NOTIFICATION SKIPPED] No configured delivery channel for cleaner ${cleaner.cleaner_id}`);
+      }
+      res.status(201).json({ assignment, delivery, notificationError });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to assign cleaner.' });
     }
   });
 
@@ -465,6 +881,11 @@ async function start() {
     try {
       const id = parseInt(req.params.siteId, 10);
       if (isNaN(id)) return res.status(400).json({ error: 'Invalid site id' });
+      const site = await db.getSiteById(id);
+      if (!site) return res.status(404).json({ error: 'Site not found' });
+      if (String(req.body.confirmName || '').trim() !== site.name) {
+        return res.status(400).json({ error: 'Type the exact site name to confirm deletion.' });
+      }
       const deleted = await db.deleteSite(id);
       if (!deleted) return res.status(404).json({ error: 'Site not found' });
       res.json({ success: true, deleted });
@@ -535,6 +956,11 @@ async function start() {
     }
   });
 
+  const alertInterval = setInterval(() => {
+    evaluateAlerts().catch(err => console.error('[ALERT CHECK ERROR]', err));
+  }, 5 * 60 * 1000);
+  if (typeof alertInterval.unref === 'function') alertInterval.unref();
+  evaluateAlerts().catch(err => console.error('[ALERT CHECK ERROR]', err));
   app.listen(PORT, () => console.log(`Sedrion server running on http://localhost:${PORT}`));
 }
 

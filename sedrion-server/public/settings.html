@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sedrion: Settings</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .page-nav { display:flex; gap:.7rem; flex-wrap:wrap; align-items:center; }
+    .settings-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
+    .channel { padding:.9rem; border:1px solid var(--line); margin:.7rem 0; background:#fff; }
+    .channel label { display:flex; gap:.6rem; align-items:center; font-size:1rem; }
+    .channel input[type=checkbox] { width:20px; height:20px; margin:0; }
+    .hint { padding:.8rem; background:#edf2f2; border-left:4px solid var(--water); }
+    @media(max-width:650px) { .settings-grid { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/dashboard.html"><i></i>Sedrion</a>
+    <div class="who page-nav">
+      <a href="/dashboard.html">Sites</a><a href="/devices.html">Devices</a><a href="/cleaners.html">Cleaners</a><a href="/reports.html">Reports</a>
+      <span id="who"></span><button class="btn alt" onclick="logout()">Sign out</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <h1>Settings</h1>
+    <p class="mute">Configure when Sedrion alerts you and where notifications are sent.</p>
+    <p id="error" class="bad" role="alert"></p>
+    <form class="panel" onsubmit="saveSettings(event)">
+      <h2>Alert thresholds</h2>
+      <div class="settings-grid">
+        <label>Fullness alert threshold (%)
+          <input id="fill-threshold" type="number" min="50" max="100" step="1" required>
+        </label>
+        <label>Sensor silent for (hours)
+          <input id="silent-hours" type="number" min="1" max="720" step="1" required>
+        </label>
+        <label>Low battery threshold (mV)
+          <input id="low-battery" type="number" min="1000" max="6000" step="10" required>
+        </label>
+      </div>
+
+      <h2 style="margin-top:1.2rem">Notification channels</h2>
+      <div class="channel">
+        <label><input id="email-enabled" type="checkbox"> Email alerts</label>
+        <label for="admin-email">Admin email
+          <input id="admin-email" type="email" autocomplete="email">
+        </label>
+        <p class="mute" id="email-config"></p>
+      </div>
+      <div class="channel">
+        <label><input id="sms-enabled" type="checkbox"> SMS alerts</label>
+        <label for="admin-phone">Admin phone (international format)
+          <input id="admin-phone" type="tel" placeholder="+639..." autocomplete="tel">
+        </label>
+        <p class="mute" id="sms-config"></p>
+      </div>
+      <p class="hint">Email requires <code>SMTP_USER</code> and <code>SMTP_PASS</code>. SMS requires Twilio account credentials configured as Render environment variables. Keep provider secrets out of source code.</p>
+      <button class="btn" type="submit">Save settings</button>
+    </form>
+  </main>
+  <div class="toast" id="toast"></div>
+  <script src="/app.js"></script>
+  <script>
+    function showSettings(data) {
+      $('fill-threshold').value = data.fill_threshold;
+      $('silent-hours').value = data.silent_hours;
+      $('low-battery').value = data.low_battery_mv;
+      $('admin-email').value = data.admin_email || '';
+      $('admin-phone').value = data.admin_phone || '';
+      $('email-enabled').checked = data.email_alerts_enabled;
+      $('sms-enabled').checked = data.sms_alerts_enabled;
+      $('email-config').textContent = data.email_configured
+        ? 'SMTP is configured.'
+        : 'SMTP is not configured in the server environment.';
+      $('sms-config').textContent = data.sms_configured
+        ? 'Twilio is configured.'
+        : 'Twilio is not configured in the server environment.';
+    }
+
+    async function loadSettings() {
+      try {
+        showSettings(await j('/api/settings'));
+      } catch (error) {
+        $('error').textContent = error.message;
+      }
+    }
+
+    async function saveSettings(event) {
+      event.preventDefault();
+      $('error').textContent = '';
+      try {
+        const result = await j('/api/settings', {
+          fill_threshold: Number($('fill-threshold').value),
+          silent_hours: Number($('silent-hours').value),
+          low_battery_mv: Number($('low-battery').value),
+          email_alerts_enabled: $('email-enabled').checked,
+          sms_alerts_enabled: $('sms-enabled').checked,
+          admin_email: $('admin-email').value.trim(),
+          admin_phone: $('admin-phone').value.trim(),
+        }, 'PUT');
+        showSettings({
+          ...result,
+          email_configured: result.email_configured,
+          sms_configured: result.sms_configured,
+        });
+        toast('Settings saved.');
+      } catch (error) {
+        $('error').textContent = error.message;
+      }
+    }
+
+    (async () => {
+      const user = await who();
+      if (user.role !== 'admin') return location.replace('/dashboard.html');
+      await loadSettings();
+    })();
+  </script>
+</body>
+</html>

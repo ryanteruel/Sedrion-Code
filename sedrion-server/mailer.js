@@ -20,7 +20,7 @@ async function sendMail({ to, subject, html, fallbackLog }) {
     console.log('\n[EMAIL PREVIEW — Configure SMTP_USER and SMTP_PASS environment variables]');
     console.log(`To: ${to} | Subject: ${subject}`);
     console.log(`${fallbackLog}\n`);
-    return;
+    return false;
   }
 
   await transporter.sendMail({
@@ -28,6 +28,40 @@ async function sendMail({ to, subject, html, fallbackLog }) {
     to,
     subject,
     html,
+  });
+  return true;
+}
+
+const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+}[char]));
+
+async function sendDispatchEmail({ to, cleanerName, siteName, urgency, mapsLink }) {
+  const safeName = escapeHtml(cleanerName);
+  const safeSite = escapeHtml(siteName);
+  const safeUrgency = escapeHtml(urgency);
+  return sendMail({
+    to,
+    subject: `Sedrion cleanup assignment: ${siteName}`,
+    fallbackLog: `Assignment for ${cleanerName}: ${siteName} (${urgency}) — ${mapsLink}`,
+    html: `<p>Hello ${safeName},</p>
+      <p>You have been assigned to <strong>${safeSite}</strong>.</p>
+      <p>Current status: ${safeUrgency}</p>
+      <p><a href="${escapeHtml(mapsLink)}">Open site in Google Maps</a></p>`,
+  });
+}
+
+async function sendAlertEmail({ to, subject, message, mapsLink }) {
+  return sendMail({
+    to,
+    subject,
+    fallbackLog: `${message}${mapsLink ? ` — ${mapsLink}` : ''}`,
+    html: `<p>${escapeHtml(message)}</p>
+      ${mapsLink ? `<p><a href="${escapeHtml(mapsLink)}">Open site in Google Maps</a></p>` : ''}`,
   });
 }
 
@@ -103,4 +137,7 @@ module.exports = {
   sendWelcomeEmail,
   sendActivationEmail,
   sendForgotPasswordEmail,
+  sendDispatchEmail,
+  sendAlertEmail,
+  isConfigured,
 };

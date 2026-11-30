@@ -58,7 +58,17 @@
     .metric.offline { border-left-color: var(--warn); }
     .view-controls { display: flex; gap: .5rem; align-items: center; margin-bottom: .7rem; }
     .view-controls [aria-pressed="true"] { background: var(--ink); color: #fff; }
+    .dashboard-controls { display:flex; flex-wrap:wrap; justify-content:space-between; gap:.7rem; margin:.6rem 0; }
+    .filter-controls { display:flex; flex:1; min-width:min(100%, 300px); gap:.5rem; }
+    .filter-controls input, .filter-controls select { margin:0; min-height:44px; }
+    .filter-controls input { flex:1; min-width:140px; }
+    .filter-controls select { width:auto; }
     #sites-map { width: 100%; height: 440px; border: 1px solid var(--line); }
+    .alert-banner { border:2px solid var(--bad); background:#fff3f0; color:#72251b; padding:.8rem 1rem; margin:.8rem 0; }
+    .alert-banner[hidden] { display:none; }
+    .bar.stale { opacity:.42; }
+    .row-percent { display:block; font-size:1.15rem; font-weight:800; margin-top:.3rem; }
+    .top-links { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
     .howto summary, .advanced summary { cursor: pointer; font-weight: 800; }
     .legend { display: flex; flex-wrap: wrap; gap: .7rem 1.2rem; margin-top: .7rem; }
     .legend span { white-space: nowrap; }
@@ -95,15 +105,20 @@
       align-items: center;
     }
     .badge {
-      font-size: .72rem;
+      display:inline-flex;
+      align-items:center;
+      gap:.2rem;
+      font-size: .875rem;
       font-weight: 800;
       text-transform: uppercase;
-      padding: .2rem .55rem;
+      padding: .3rem .55rem;
       border-radius: 999px;
       letter-spacing: .04em;
     }
     .badge.op { background: #dff4ea; color: #136f42; }
     .badge.chg { background: #fff3cd; color: #8a5a00; }
+    .badge.offline { background:#fbe2df; color:#8d261a; }
+    .badge.awaiting { background:#e9edf0; color:#405261; }
     .bat-low { color: var(--bad); font-weight: 700; }
     .bat-ok { color: var(--ok); font-weight: 700; }
 
@@ -146,6 +161,9 @@
       .row-forecast { display: none; }
     }
     @media (max-width: 620px) {
+      .top { flex-wrap:wrap; }
+      .who { width:100%; min-width:0; flex-wrap:wrap; justify-content:space-between; gap:.3rem; }
+      .top-links { flex:1 1 100%; }
       .metric-grid { grid-template-columns: 1fr 1fr; gap: .5rem; }
       .metric { padding: .8rem; min-height: 88px; }
       .metric strong { font-size: 1.5rem; }
@@ -153,6 +171,8 @@
       .row-progress, .row-battery { grid-column: 1; }
       .row-arrow { grid-column: 2; grid-row: 1; }
       #sites-map { height: 55vh; min-height: 300px; }
+      .filter-controls { flex-basis:100%; }
+      .filter-controls select { flex:1; }
     }
   </style>
 </head>
@@ -160,6 +180,14 @@
   <header class="top">
     <a class="brand" href="/dashboard.html"><i></i>Sedrion</a>
     <div class="who">
+      <nav class="top-links" id="admin-nav" aria-label="Admin pages" hidden>
+        <a href="/devices.html">Devices</a>
+        <a href="/cleaners.html">Cleaners</a>
+        <a href="/settings.html">Settings</a>
+        <a href="/reports.html">Reports</a>
+      </nav>
+      <button class="btn alt" id="demo-toggle" type="button" aria-pressed="false" onclick="toggleDemoMode()" hidden>Enable demo data</button>
+      <span class="badge chg" id="demo-badge" hidden>Demo</span>
       <span id="who"></span>
       <button class="btn alt" onclick="logout()">Sign out</button>
     </div>
@@ -181,7 +209,8 @@
         <span class="ok">✓ Normal: below 50% full</span>
         <span class="warn">⚠ Getting full: 50–79%</span>
         <span class="bad">● Needs clearing: 80% or more</span>
-        <span class="mute">? No recent reading</span>
+        <span class="mute">? Unknown / No fresh reading</span>
+        <span class="mute">◷ Awaiting first reading</span>
       </div>
     </details>
 
@@ -191,6 +220,7 @@
       <div class="metric offline"><strong id="metric-offline">–</strong><span>Sensors offline <span class="info" tabindex="0" role="img" title="Counted as offline after 24 hours without a sensor report." aria-label="Sensors are counted as offline after 24 hours without a report">ⓘ</span></span></div>
       <div class="metric"><strong id="metric-next">–</strong><span>Next predicted clearing <span class="info" tabindex="0" role="img" title="Estimated from recent sensor readings and site history; it is a forecast, not a confirmed deadline." aria-label="Forecast based on recent sensor readings and site history">ⓘ</span></span></div>
     </section>
+    <div class="alert-banner" id="alert-banner" role="alert" hidden></div>
 
     <!-- Worker / Cleaner Assignments -->
     <section class="panel" id="mine" hidden>
@@ -199,9 +229,23 @@
     </section>
 
     <section>
-      <div class="view-controls" role="group" aria-label="Site view">
-        <button class="btn alt" id="list-view-btn" type="button" aria-pressed="true" onclick="setSiteView('list')">List view</button>
-        <button class="btn alt" id="map-view-btn" type="button" aria-pressed="false" onclick="setSiteView('map')">Map view</button>
+      <div class="dashboard-controls">
+        <div class="filter-controls">
+          <input type="search" id="site-search" placeholder="Search sites" aria-label="Search sites" oninput="applySiteFilters()">
+          <select id="status-filter" aria-label="Filter sites by status" onchange="applySiteFilters()">
+            <option value="all">All statuses</option>
+            <option value="needs">Needs clearing</option>
+            <option value="getting">Getting full</option>
+            <option value="normal">Normal</option>
+            <option value="offline">Sensor offline</option>
+            <option value="awaiting">Awaiting first reading</option>
+            <option value="unknown">Unknown</option>
+          </select>
+        </div>
+        <div class="view-controls" role="group" aria-label="Site view">
+          <button class="btn alt" id="list-view-btn" type="button" aria-pressed="true" onclick="setSiteView('list')">List view</button>
+          <button class="btn alt" id="map-view-btn" type="button" aria-pressed="false" onclick="setSiteView('map')">Map view</button>
+        </div>
       </div>
       <div class="panel" id="list-panel" style="padding:0">
         <div id="rows" aria-live="polite"></div>
@@ -211,11 +255,6 @@
       </div>
     </section>
 
-    <details class="panel advanced" id="fleet-sec" hidden>
-      <summary>Sensors and technical controls</summary>
-      <p class="mute" style="margin:.4rem 0 0">Technical settings for administrators. Charging mode uses ESP-NOW; normal monitoring uses LoRa.</p>
-      <div class="node-grid" id="fleet"></div>
-    </details>
   </main>
 
   <!-- Interactive Map Picker Modal -->
@@ -258,7 +297,7 @@
   <script src="/app.js"></script>
   <script>
     let me, pickMap, pickMarker, overviewMap, overviewMarkers;
-    const DATA_STALE_HOURS = 24;
+    let DATA_STALE_HOURS = 24;
 
     function batText(mv) {
       if (mv == null) return '<span class="mute battery-note">Battery: no data</span>';
@@ -274,26 +313,113 @@
 
     function nodeLastSeen(detail, node) {
       const reading = latestForNode(detail, node);
-      return node.last_seen || (reading && reading.time) || null;
+      const candidates = [node.last_seen, node.latest_reading_time, reading && reading.time].filter(Boolean);
+      return candidates.sort((a, b) => new Date(b) - new Date(a))[0] || null;
+    }
+
+    function sensorState(detail, node) {
+      if (node.mode === 'charging') return { code: 'charging', label: 'Charging', icon: '↻' };
+      const seenAt = nodeLastSeen(detail, node);
+      if (!seenAt) return { code: 'awaiting', label: 'Awaiting first reading', icon: '◷' };
+      if (isStale(seenAt, DATA_STALE_HOURS)) return { code: 'offline', label: 'No signal', icon: '!' };
+      return { code: 'monitoring', label: 'Monitoring', icon: '✓' };
+    }
+
+    function siteState(detail) {
+      const reading = detail.latest;
+      const distance = Number(reading && reading.tof_mm);
+      const valid = Boolean(reading) && Number.isFinite(distance) && distance >= 0;
+      const fresh = valid && !isStale(reading.time, DATA_STALE_HOURS);
+      if (fresh) {
+        const percent = pct(distance, detail.site);
+        return { code: percent >= 80 ? 'needs' : percent >= 50 ? 'getting' : 'normal', percent, fresh: true };
+      }
+      const hasReported = (detail.nodes || []).some(node => nodeLastSeen(detail, node)) ||
+        Boolean(reading && reading.time);
+      return {
+        code: hasReported ? 'unknown' : 'awaiting',
+        percent: valid ? pct(distance, detail.site) : null,
+        fresh: false,
+      };
     }
 
     function siteUrgency(detail) {
-      const p = detail.latest && detail.latest.tof_mm >= 0 ? pct(detail.latest.tof_mm, detail.site) : null;
-      if (p != null && p >= 80) return 0;
-      const prediction = detail.prediction && detail.prediction.predicted_hours_remaining;
-      const remaining = prediction == null ? NaN : Number(prediction);
-      if (Number.isFinite(remaining)) return 1;
-      if (p != null && p >= 50) return 2;
-      if ((detail.nodes || []).some(n => isStale(nodeLastSeen(detail, n), DATA_STALE_HOURS))) return 3;
-      if (p == null) return 4;
+      const state = siteState(detail);
+      if (state.code === 'needs') return 0;
+      if ((detail.nodes || []).some(node => sensorState(detail, node).code === 'offline')) return 1;
+      if (state.code === 'getting') return 2;
+      if (state.code === 'unknown') return 3;
+      if (state.code === 'awaiting') return 4;
       return 5;
     }
 
-    function statusMarkup(p, stale) {
-      if (stale) return '<span class="site-status mute"><span class="status-icon" aria-hidden="true">?</span> No recent reading</span>';
-      const t = tone(p);
-      const icon = p >= 80 ? '●' : p >= 50 ? '⚠' : '✓';
-      return `<span class="site-status ${t.k}"><span class="status-icon" aria-hidden="true">${icon}</span>${t.w}</span>`;
+    function statusMarkup(state) {
+      const values = {
+        needs: ['bad', '●', 'Needs clearing'],
+        getting: ['warn', '⚠', 'Getting full'],
+        normal: ['ok', '✓', 'Normal'],
+        unknown: ['mute', '?', 'Unknown · No fresh reading'],
+        awaiting: ['mute', '◷', 'Awaiting first reading'],
+      }[state.code];
+      return `<span class="site-status ${values[0]}"><span class="status-icon" aria-hidden="true">${values[1]}</span>${values[2]}</span>`;
+    }
+
+    function sensorBadge(detail, node) {
+      const status = sensorState(detail, node);
+      const cls = status.code === 'charging' ? 'chg'
+        : status.code === 'monitoring' ? 'op'
+          : status.code === 'offline' ? 'offline' : 'awaiting';
+      return `<span class="badge ${cls}" title="${status.label}">${status.icon} ${status.label}</span>`;
+    }
+
+    let demoMode = localStorage.getItem('sedrion-demo-mode') === 'true';
+
+    function demoDetails() {
+      const now = Date.now();
+      const site = (siteId, name, percent, state) => {
+        const fullMm = 50;
+        const makeTime = hoursAgo => new Date(now - hoursAgo * 3600000).toISOString();
+        const nodeId = `DEMO-${siteId}`;
+        const latest = state === 'awaiting' ? null : {
+          node_id: nodeId,
+          time: makeTime(state === 'unknown' || state === 'offline' ? 72 : 1),
+          tof_mm: Math.round(207 - percent * (207 - fullMm) / 100),
+          battery_mv: 3800,
+          rain: false,
+          rssi: -72,
+        };
+        const node = {
+          node_id: nodeId,
+          mode: state === 'charging' ? 'charging' : 'operational',
+          battery_mv: 3800,
+          last_seen: state === 'awaiting' ? null : makeTime(state === 'unknown' || state === 'offline' ? 72 : 1),
+        };
+        return {
+          demo: true,
+          site: { site_id: siteId, name, lat: 14.413 + siteId * .0002, lon: 121.049 + siteId * .0002, full_mm: fullMm },
+          latest,
+          prediction: { predicted_hours_remaining: percent >= 50 ? 16 : 120 },
+          nodes: [node],
+        };
+      };
+      return [
+        site(1, 'Demo · Normal', 32, 'fresh'),
+        site(2, 'Demo · Getting full', 64, 'fresh'),
+        site(3, 'Demo · Needs clearing', 91, 'fresh'),
+        site(4, 'Demo · Unknown', 60, 'unknown'),
+        site(5, 'Demo · Awaiting first reading', null, 'awaiting'),
+        site(6, 'Demo · Offline', 57, 'offline'),
+        site(7, 'Demo · Charging', 24, 'charging'),
+      ];
+    }
+
+    function toggleDemoMode() {
+      demoMode = !demoMode;
+      localStorage.setItem('sedrion-demo-mode', String(demoMode));
+      $('demo-toggle').setAttribute('aria-pressed', String(demoMode));
+      $('demo-toggle').textContent = demoMode ? 'Turn demo data off' : 'Enable demo data';
+      $('demo-badge').hidden = !demoMode;
+      load();
     }
 
     function setSiteView(view) {
@@ -303,13 +429,13 @@
       $('list-view-btn').setAttribute('aria-pressed', String(!isMap));
       $('map-view-btn').setAttribute('aria-pressed', String(isMap));
       if (isMap) {
-        drawOverviewMap(window.currentSiteDetails || []);
+        applySiteFilters();
         setTimeout(() => overviewMap && overviewMap.invalidateSize(), 50);
       }
     }
 
     function drawOverviewMap(details) {
-      if (!window.L || !details.length) return;
+      if (!window.L) return;
       if (!overviewMap) {
         overviewMap = L.map('sites-map').setView([14.413, 121.049], 12);
         L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -318,14 +444,20 @@
         overviewMarkers = L.featureGroup().addTo(overviewMap);
       }
       overviewMarkers.clearLayers();
+      if (!details.length) return;
       details.forEach(d => {
-        const p = d.latest && d.latest.tof_mm >= 0 ? pct(d.latest.tof_mm, d.site) : null;
-        const stale = !d.latest || isStale(d.latest.time, DATA_STALE_HOURS) ||
-          ((d.nodes || []).length > 0 && (d.nodes || []).every(n => isStale(nodeLastSeen(d, n), DATA_STALE_HOURS)));
-        const label = p == null ? 'No reading' : stale
-          ? `No recent reading · last known ${Math.round(p)}% full`
-          : `${Math.round(p)}% full — ${tone(p).w}`;
-        L.marker([d.site.lat, d.site.lon])
+        const state = siteState(d);
+        const color = state.fresh ? tone(state.percent).c : '#718096';
+        const label = state.fresh
+          ? `${Math.round(state.percent)}% full — ${state.code === 'needs' ? 'Needs clearing' : state.code === 'getting' ? 'Getting full' : 'Normal'}`
+          : state.code === 'awaiting' ? 'Awaiting first reading' : 'Unknown · No fresh reading';
+        L.circleMarker([d.site.lat, d.site.lon], {
+          radius: 9,
+          color,
+          fillColor: color,
+          fillOpacity: .85,
+          weight: 2,
+        })
           .bindPopup(`<a href="/site.html?id=${encodeURIComponent(d.site.site_id)}"><strong>${esc(d.site.name)}</strong></a><br>${esc(label)}`)
           .addTo(overviewMarkers);
       });
@@ -337,116 +469,119 @@
     }
 
     async function load() {
-      const sites = await j('/api/sites');
-      const det = await Promise.all(
-        sites.map(s => j('/api/sites/' + s.site_id).catch(() => ({ site: s, latest: null, prediction: null, nodes: [] })))
-      );
-      window.currentSiteDetails = det;
+      try {
+        if (!window.currentSiteDetails) $('rows').innerHTML = '<p class="mute" style="padding:1.3rem">Loading sites…</p>';
+        const sites = demoMode ? null : await j('/api/sites');
+        const det = demoMode
+          ? demoDetails()
+          : await Promise.all(sites.map(site => j('/api/sites/' + site.site_id)));
+        window.currentSiteDetails = det;
 
-      const sensors = det.flatMap(d => (d.nodes || []).map(n => ({ detail: d, node: n })));
-      const offlineCount = sensors.filter(({ detail, node }) =>
-        isStale(nodeLastSeen(detail, node), DATA_STALE_HOURS)
-      ).length;
-      const usable = det.map(d => {
-        const latest = d.latest;
-        const p = latest && latest.tof_mm >= 0 ? pct(latest.tof_mm, d.site) : null;
-        return { detail: d, p };
-      });
-      const crit = usable.filter(x => x.p != null && x.p >= 80).length;
-      const okCount = usable.filter(x => x.p != null && x.p < 50).length;
-      const forecast = det
-        .map(d => !d.prediction || d.prediction.predicted_hours_remaining == null
-          ? NaN
-          : Number(d.prediction.predicted_hours_remaining))
-        .filter(Number.isFinite)
-        .sort((a, b) => a - b)[0];
-      $('metric-attention').textContent = crit;
-      $('metric-ok').textContent = okCount;
-      $('metric-offline').textContent = offlineCount;
-      $('metric-next').textContent = forecast == null ? 'Needs more readings' : left(forecast);
+        const sensors = det.flatMap(detail => (detail.nodes || []).map(node => ({ detail, node })));
+        const offlineCount = sensors.filter(({ detail, node }) =>
+          sensorState(detail, node).code === 'offline'
+        ).length;
+        const states = det.map(detail => ({ detail, state: siteState(detail) }));
+        const crit = states.filter(item => item.state.code === 'needs').length;
+        const okCount = states.filter(item => item.state.code === 'normal').length;
+        const forecast = det
+          .map(detail => !detail.prediction || detail.prediction.predicted_hours_remaining == null
+            ? NaN
+            : Number(detail.prediction.predicted_hours_remaining))
+          .filter(Number.isFinite)
+          .sort((a, b) => a - b)[0];
+        $('metric-attention').textContent = crit;
+        $('metric-ok').textContent = okCount;
+        $('metric-offline').textContent = offlineCount;
+        $('metric-next').textContent = forecast == null ? 'Needs more readings' : left(forecast);
 
-      const ordered = usable.sort((a, b) => {
-        const urgency = siteUrgency(a.detail) - siteUrgency(b.detail);
-        if (urgency) return urgency;
-        const ap = a.p == null ? -1 : a.p;
-        const bp = b.p == null ? -1 : b.p;
-        return bp - ap || a.detail.site.name.localeCompare(b.detail.site.name);
+        const offlineSites = states.filter(({ detail }) =>
+          (detail.nodes || []).some(node => sensorState(detail, node).code === 'offline')
+        ).length;
+        const banner = $('alert-banner');
+        if (crit || offlineSites) {
+          const parts = [];
+          if (crit) parts.push(`${crit} ${crit === 1 ? 'site needs' : 'sites need'} clearing`);
+          if (offlineSites) parts.push(`${offlineSites} ${offlineSites === 1 ? 'site has' : 'sites have'} a sensor with no signal`);
+          banner.textContent = parts.join(' · ');
+          banner.hidden = false;
+        } else {
+          banner.hidden = true;
+        }
+
+        const ordered = states.sort((a, b) => {
+          const urgency = siteUrgency(a.detail) - siteUrgency(b.detail);
+          if (urgency) return urgency;
+          const ap = a.state.percent == null ? -1 : a.state.percent;
+          const bp = b.state.percent == null ? -1 : b.state.percent;
+          return bp - ap || a.detail.site.name.localeCompare(b.detail.site.name);
+        });
+        $('sum').textContent = `${det.length} ${det.length === 1 ? 'site' : 'sites'} monitored`;
+        window.sortedSiteDetails = ordered.map(item => item.detail);
+        applySiteFilters();
+      } catch (error) {
+        $('sum').textContent = 'Could not load sites';
+        if (!window.currentSiteDetails) {
+          $('rows').innerHTML = `<p class="mute" style="padding:1.3rem" role="alert">${esc(error.message)} <button class="btn alt" onclick="load()">Retry</button></p>`;
+        } else {
+          toast(error.message);
+        }
+      }
+    }
+
+    function applySiteFilters(source) {
+      const details = source || window.sortedSiteDetails || window.currentSiteDetails || [];
+      const query = $('site-search').value.trim().toLowerCase();
+      const selected = $('status-filter').value;
+      const filtered = details.filter(detail => {
+        const state = siteState(detail);
+        const hasOffline = (detail.nodes || []).some(node => sensorState(detail, node).code === 'offline');
+        const statusMatches = selected === 'all' || state.code === selected ||
+          (selected === 'offline' && hasOffline);
+        return statusMatches && detail.site.name.toLowerCase().includes(query);
       });
-      $('rows').innerHTML = ordered.map(({ detail: d, p }) => {
-        const s = d.site, l = d.latest;
-        const t = tone(p);
-        const activeNode = (d.nodes || []).find(n => l && n.node_id === l.node_id) || (d.nodes || [])[0];
-        const latestMv = activeNode && activeNode.battery_mv != null
+      if (!details.length && !window.currentSiteDetails) return;
+      $('rows').innerHTML = filtered.map(detail => {
+        const site = detail.site;
+        const reading = detail.latest;
+        const state = siteState(detail);
+        const percent = state.percent;
+        const color = tone(percent);
+        const activeNode = (detail.nodes || []).find(node => reading && node.node_id === reading.node_id) || (detail.nodes || [])[0];
+        const batteryMv = activeNode && activeNode.battery_mv != null
           ? activeNode.battery_mv
-          : l && l.battery_mv != null ? l.battery_mv : null;
-        const seenAt = activeNode ? nodeLastSeen(d, activeNode) : l && l.time;
-        const stale = !l || isStale(l.time, DATA_STALE_HOURS) ||
-          ((d.nodes || []).length > 0 && (d.nodes || []).every(n => isStale(nodeLastSeen(d, n), DATA_STALE_HOURS)));
-        const battery = batText(latestMv);
-        const offlineLabel = stale ? `<span class="last-seen-warning">${seenAt ? `Last seen ${esc(relativeTime(seenAt))}` : 'Sensor has not reported yet'}</span>` : '';
-        const fullness = p == null ? 'Waiting for a reading' : `${Math.round(p)}% full`;
-        const forecastText = d.prediction
-          ? left(d.prediction.predicted_hours_remaining)
+          : reading && reading.battery_mv != null ? reading.battery_mv : null;
+        const seenAt = activeNode ? nodeLastSeen(detail, activeNode) : reading && reading.time;
+        const stale = !state.fresh;
+        const seenLabel = seenAt
+          ? `Last seen ${esc(relativeTime(seenAt))} · ${esc(new Date(seenAt).toLocaleString())}`
+          : 'Awaiting first reading';
+        const fullness = percent == null
+          ? state.code === 'awaiting' ? 'Awaiting first reading' : 'No fresh data'
+          : `${Math.round(percent)}% ${stale ? 'last known' : 'full'}`;
+        const forecastText = detail.prediction
+          ? left(detail.prediction.predicted_hours_remaining)
           : 'Needs more readings to predict';
+        const badges = (detail.nodes || []).map(node => sensorBadge(detail, node)).join(' ');
 
+        const tag = detail.demo ? 'div' : 'a';
+        const href = detail.demo ? '' : ` href="/site.html?id=${encodeURIComponent(site.site_id)}"`;
         return `
-          <a class="row" href="/site.html?id=${s.site_id}">
+          <${tag} class="row" ${href}>
             <div>
-              <div class="nm">${esc(s.name)}</div>
-              <div class="mute">${esc(fullness)}</div>
+              <div class="nm">${esc(site.name)}</div>
+              <div class="row-percent">${esc(fullness)}</div>
             </div>
             <div class="row-progress">
-              <div class="bar"><i style="width:${p || 0}%;--c:${t.c}"></i></div>
-              <div class="t">${statusMarkup(p, stale)}</div>
+              <div class="bar ${stale ? 'stale' : ''}"><i style="width:${percent || 0}%;--c:${color.c}"></i></div>
+              <div class="t">${statusMarkup(state)}</div>
             </div>
-            <div class="row-battery">${battery}${offlineLabel ? `<span class="battery-note">${offlineLabel}</span>` : ''}</div>
-            <div class="mute row-forecast"><span class="info" title="Estimated from recent sensor readings and site history." aria-label="Forecast based on recent sensor readings and site history">ⓘ</span> ${esc(forecastText)}</div>
+            <div class="row-battery">${badges}<br>${batText(batteryMv)}<span class="battery-note ${stale ? 'last-seen-warning' : 'mute'}">${esc(seenLabel)}</span></div>
+            <div class="mute row-forecast"><span class="info" title="Estimated from recent sensor readings and site history." aria-label="Estimated from recent sensor readings and site history">ⓘ</span> ${esc(forecastText)}</div>
             <span class="row-arrow" aria-hidden="true">›</span>
-          </a>`;
-      }).join('') || '<p class="mute" style="padding:1.3rem">No sites yet. Add the first one to start monitoring.</p>';
-
-      $('sum').textContent = `${det.length} ${det.length === 1 ? 'site' : 'sites'} monitored`;
-
-      if (me && me.role === 'admin') {
-        await loadFleet();
-      }
-      if (!$('map-panel').hidden) drawOverviewMap(det);
-    }
-
-    async function loadFleet() {
-      const nodes = await j('/api/nodes');
-      $('fleet-sec').hidden = false;
-      $('fleet').innerHTML = nodes.map(n => {
-        const isCharging = n.mode === 'charging';
-        const nextMode = isCharging ? 'operational' : 'charging';
-        const btnLabel = isCharging ? 'Resume monitoring' : 'Pause monitoring to recharge';
-        const lastSeen = n.last_seen ? relativeTime(n.last_seen) : 'Not seen yet';
-        return `
-          <div class="ncard">
-            <div class="ncard-top">
-              <strong>Sensor ${esc(n.node_id)} ${n.device_id != null ? `(ID #${n.device_id})` : ''}</strong>
-              <span class="badge ${isCharging ? 'chg' : 'op'}">${isCharging ? 'Charging' : 'Monitoring'}</span>
-            </div>
-            <div class="mute" style="font-size:.85rem">Site: ${esc(n.site_name || 'Unassigned')}</div>
-            <div style="font-size:.9rem">${batText(n.battery_mv)}</div>
-            <div class="mute">Last seen: ${esc(lastSeen)}${n.last_seen ? ` · ${new Date(n.last_seen).toLocaleString()}` : ''}</div>
-            <button class="btn ${isCharging ? '' : 'alt'}" style="margin-top:.3rem;font-size:.82rem;padding:.45rem .7rem"
-              title="${isCharging ? 'LoRa monitoring mode' : 'ESP-NOW charging mode'}"
-              onclick="switchMode('${esc(n.node_id)}', '${nextMode}')">
-              ${btnLabel}
-            </button>
-          </div>`;
-      }).join('') || '<p class="mute">No nodes registered yet. Open a site to register a node.</p>';
-    }
-
-    async function switchMode(nodeId, mode) {
-      try {
-        await j('/api/nodes/' + encodeURIComponent(nodeId) + '/mode', { mode });
-        toast(`Sent ${mode.toUpperCase()} command to Node ${nodeId}`);
-        loadFleet();
-      } catch (x) {
-        toast(x.message);
-      }
+          </${tag}>`;
+      }).join('') || `<p class="mute" style="padding:1.3rem">${details.length ? 'No sites match these filters.' : 'No sites yet. Add the first one to start monitoring.'}</p>`;
+      if (!$('map-panel').hidden) drawOverviewMap(filtered);
     }
 
     async function jobs() {
@@ -572,9 +707,24 @@
       me = await who();
       if (me.role === 'admin') {
         $('add').hidden = false;
+        $('admin-nav').hidden = false;
+        $('demo-toggle').hidden = false;
+        try {
+          const settings = await j('/api/settings');
+          DATA_STALE_HOURS = settings.silent_hours;
+          window.sedrionSilentHours = settings.silent_hours;
+        } catch (error) {
+          toast(error.message);
+        }
       } else {
+        demoMode = false;
+        localStorage.setItem('sedrion-demo-mode', 'false');
+        $('demo-toggle').hidden = true;
         jobs();
       }
+      $('demo-toggle').setAttribute('aria-pressed', String(demoMode));
+      $('demo-toggle').textContent = demoMode ? 'Turn demo data off' : 'Enable demo data';
+      $('demo-badge').hidden = !demoMode;
       await load();
       setInterval(load, 15000);
     })();

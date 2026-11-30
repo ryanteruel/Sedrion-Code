@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sedrion: Cleaners</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .page-nav { display:flex; gap:.7rem; flex-wrap:wrap; align-items:center; }
+    .table-wrap { overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; min-width:540px; }
+    th,td { text-align:left; padding:.7rem; border-bottom:1px solid var(--line); }
+    th { background:#e5eceb; }
+    .actions { display:flex; gap:.4rem; flex-wrap:wrap; }
+    .form-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.8rem; }
+    @media(max-width:700px) { .form-grid { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/dashboard.html"><i></i>Sedrion</a>
+    <div class="who page-nav">
+      <a href="/dashboard.html">Sites</a><a href="/devices.html">Devices</a><a href="/settings.html">Settings</a><a href="/reports.html">Reports</a>
+      <span id="who"></span><button class="btn alt" onclick="logout()">Sign out</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <h1>Cleaner contacts</h1>
+    <p class="mute">Add and maintain the contacts used when assigning drain cleanups.</p>
+    <p id="error" class="bad" role="alert"></p>
+    <section class="panel">
+      <h2 id="form-title">Add cleaner</h2>
+      <form onsubmit="saveCleaner(event)">
+        <div class="form-grid">
+          <label>Name<input id="name" required maxlength="160" autocomplete="name"></label>
+          <label>Phone<input id="phone" type="tel" required maxlength="40" autocomplete="tel"></label>
+          <label>Email (optional)<input id="email" type="email" maxlength="254" autocomplete="email"></label>
+        </div>
+        <div class="actions">
+          <button class="btn" type="submit" id="save-button">Add contact</button>
+          <button class="btn alt" type="button" id="cancel-button" onclick="resetForm()" hidden>Cancel edit</button>
+        </div>
+      </form>
+    </section>
+    <section class="panel table-wrap">
+      <h2>Saved contacts</h2>
+      <table>
+        <thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Actions</th></tr></thead>
+        <tbody id="cleaner-rows"><tr><td colspan="4">Loading contacts…</td></tr></tbody>
+      </table>
+    </section>
+  </main>
+  <div class="toast" id="toast"></div>
+  <script src="/app.js"></script>
+  <script>
+    let cleaners = [], editingId = null;
+    async function loadCleaners() {
+      try {
+        cleaners = await j('/api/cleaners');
+        $('cleaner-rows').innerHTML = cleaners.map(cleaner => `<tr>
+          <td>${esc(cleaner.name)}</td><td>${esc(cleaner.phone)}</td><td>${esc(cleaner.email || '—')}</td>
+          <td><div class="actions">
+            <button class="btn alt" type="button" onclick="editCleaner(${cleaner.cleaner_id})">Edit</button>
+            <button class="btn alt" type="button" onclick="removeCleaner(${cleaner.cleaner_id})">Delete</button>
+          </div></td>
+        </tr>`).join('') || '<tr><td colspan="4">No cleaner contacts yet.</td></tr>';
+      } catch (error) {
+        $('error').textContent = error.message;
+      }
+    }
+
+    async function saveCleaner(event) {
+      event.preventDefault();
+      const payload = {
+        name: $('name').value.trim(),
+        phone: $('phone').value.trim(),
+        email: $('email').value.trim(),
+      };
+      try {
+        await j(editingId ? `/api/cleaners/${editingId}` : '/api/cleaners', payload, editingId ? 'PATCH' : 'POST');
+        toast(editingId ? 'Cleaner contact updated.' : 'Cleaner contact added.');
+        resetForm();
+        await loadCleaners();
+      } catch (error) {
+        $('error').textContent = error.message;
+      }
+    }
+
+    function editCleaner(id) {
+      const cleaner = cleaners.find(item => item.cleaner_id === id);
+      if (!cleaner) return;
+      editingId = id;
+      $('name').value = cleaner.name;
+      $('phone').value = cleaner.phone;
+      $('email').value = cleaner.email || '';
+      $('form-title').textContent = 'Edit cleaner';
+      $('save-button').textContent = 'Save changes';
+      $('cancel-button').hidden = false;
+      $('name').focus();
+    }
+
+    async function removeCleaner(id) {
+      const cleaner = cleaners.find(item => item.cleaner_id === id);
+      if (!cleaner || !confirm(`Remove ${cleaner.name} from cleaner contacts?`)) return;
+      try {
+        await j(`/api/cleaners/${id}`, null, 'DELETE');
+        toast('Cleaner contact removed.');
+        await loadCleaners();
+      } catch (error) {
+        $('error').textContent = error.message;
+      }
+    }
+
+    function resetForm() {
+      editingId = null;
+      $('name').value = '';
+      $('phone').value = '';
+      $('email').value = '';
+      $('form-title').textContent = 'Add cleaner';
+      $('save-button').textContent = 'Add contact';
+      $('cancel-button').hidden = true;
+      $('error').textContent = '';
+    }
+
+    (async () => {
+      const user = await who();
+      if (user.role !== 'admin') return location.replace('/dashboard.html');
+      await loadCleaners();
+    })();
+  </script>
+</body>
+</html>

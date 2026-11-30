@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sedrion: Reports</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .page-nav,.actions { display:flex; gap:.7rem; flex-wrap:wrap; align-items:center; }
+    .table-wrap { overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; min-width:480px; }
+    th,td { text-align:left; padding:.8rem; border-bottom:1px solid var(--line); }
+    th { background:#e5eceb; }
+    @media print {
+      .top,.actions,.toast { display:none !important; }
+      body { background:#fff; }
+      .wrap { max-width:none; }
+      .panel { border:1px solid #777; }
+    }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/dashboard.html"><i></i>Sedrion</a>
+    <div class="who page-nav">
+      <a href="/dashboard.html">Sites</a><a href="/devices.html">Devices</a><a href="/cleaners.html">Cleaners</a><a href="/settings.html">Settings</a>
+      <span id="who"></span><button class="btn alt" onclick="logout()">Sign out</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:.8rem;flex-wrap:wrap">
+      <div><h1>Reports</h1><p class="mute">Recent cleaning activity and estimated time-to-full.</p></div>
+      <div class="actions">
+        <a class="btn alt" href="/api/reports?format=csv">Export CSV</a>
+        <button class="btn" type="button" onclick="window.print()">Print / Save PDF</button>
+      </div>
+    </div>
+    <p id="error" class="bad" role="alert"></p>
+    <section class="panel table-wrap">
+      <h2>Per-site summary</h2>
+      <table>
+        <thead><tr><th>Site</th><th>Cleanings · last 30 days</th><th>Average estimated hours to full</th></tr></thead>
+        <tbody id="report-rows"><tr><td colspan="3">Loading report…</td></tr></tbody>
+      </table>
+    </section>
+    <p class="mute">Time-to-full is an estimate based on available predictions. Use your browser’s Print dialog to save this report as PDF.</p>
+  </main>
+  <div class="toast" id="toast"></div>
+  <script src="/app.js"></script>
+  <script>
+    async function loadReports() {
+      try {
+        const reports = await j('/api/reports');
+        $('report-rows').innerHTML = reports.map(row => `<tr>
+          <td>${esc(row.name)}</td>
+          <td>${Number(row.cleanings_30d) || 0}</td>
+          <td>${row.avg_hours_to_full_30d == null ? 'Not enough data' : `${Number(row.avg_hours_to_full_30d).toFixed(1)} hours`}</td>
+        </tr>`).join('') || '<tr><td colspan="3">No sites available.</td></tr>';
+      } catch (error) {
+        $('error').textContent = error.message;
+      }
+    }
+
+    (async () => {
+      const user = await who();
+      if (user.role !== 'admin') return location.replace('/dashboard.html');
+      await loadReports();
+    })();
+  </script>
+</body>
+</html>

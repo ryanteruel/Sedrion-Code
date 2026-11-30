@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sedrion: Devices</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .page-nav { display:flex; gap:.7rem; flex-wrap:wrap; align-items:center; }
+    .table-wrap { overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; min-width:720px; }
+    th,td { text-align:left; padding:.7rem; border-bottom:1px solid var(--line); vertical-align:middle; }
+    th { background:#e5eceb; }
+    .device-actions { display:flex; gap:.4rem; flex-wrap:wrap; }
+    .setup-step { padding:.8rem 0; border-bottom:1px solid var(--line); }
+    .setup-step:last-child { border-bottom:0; }
+    .setup-step[aria-current="step"] { font-weight:700; }
+    .toolbar { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+    .banner { padding:.7rem; background:#edf2f2; border-left:4px solid var(--water); margin:.6rem 0; }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/dashboard.html"><i></i>Sedrion</a>
+    <div class="who page-nav">
+      <a href="/dashboard.html">Sites</a><a href="/cleaners.html">Cleaners</a><a href="/settings.html">Settings</a><a href="/reports.html">Reports</a>
+      <span id="who"></span><button class="btn alt" onclick="logout()">Sign out</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="toolbar" style="justify-content:space-between;margin-bottom:1rem">
+      <div><h1>Devices</h1><p class="mute">Sensor health and technical controls.</p></div>
+      <button class="btn" type="button" onclick="openSetup()">+ Add sensor</button>
+    </div>
+    <p id="page-error" class="bad" role="alert"></p>
+    <section class="panel">
+      <div class="toolbar" style="justify-content:space-between">
+        <h2>Registered sensors</h2>
+        <button class="btn alt" type="button" onclick="loadDevices()">Refresh</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Sensor</th><th>Site</th><th>Battery</th><th>Signal</th><th>Last seen</th><th>Status</th><th>Mode &amp; controls</th></tr></thead>
+          <tbody id="device-rows"><tr><td colspan="7">Loading devices…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel" id="setup-panel" hidden>
+      <div class="toolbar" style="justify-content:space-between">
+        <h2>Add sensor setup</h2>
+        <button class="btn alt" type="button" onclick="closeSetup()">Close</button>
+      </div>
+      <ol aria-label="Sensor setup progress">
+        <li class="setup-step" id="step-1">Register this sensor and choose its site.</li>
+        <li class="setup-step" id="step-2">Power on the sensor.</li>
+        <li class="setup-step" id="step-3">Wait for its first reading.</li>
+        <li class="setup-step" id="step-4">Confirm the measured distance.</li>
+        <li class="setup-step" id="step-5">Set the sensor baseline.</li>
+      </ol>
+      <form id="register-form" onsubmit="registerSensor(event)">
+        <label for="setup-site">Site</label><select id="setup-site" required></select>
+        <label for="setup-node">Sensor label</label><input id="setup-node" required maxlength="80" placeholder="For example A1">
+        <label for="setup-device">Device ID (optional)</label><input id="setup-device" type="number" min="0" step="1">
+        <button class="btn" type="submit">Register sensor</button>
+      </form>
+      <div id="setup-progress" hidden>
+        <p class="banner" id="setup-message"></p>
+        <div class="toolbar">
+          <button class="btn alt" id="power-on-button" type="button" onclick="confirmPowerOn()">Sensor is powered on</button>
+          <button class="btn alt" id="check-reading-button" type="button" onclick="checkFirstReading()">Check for first reading</button>
+          <button class="btn" id="confirm-level-button" type="button" onclick="confirmLevel()" hidden>Confirm level and set baseline</button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <div class="toast" id="toast"></div>
+  <script src="/app.js"></script>
+  <script>
+    let nodes = [], sites = [], setupNodeId = null, poweredOn = false;
+
+    function latestSeen(node) {
+      return [node.last_seen, node.latest_reading_time].filter(Boolean)
+        .sort((a, b) => new Date(b) - new Date(a))[0] || null;
+    }
+
+    function deviceStatus(node) {
+      if (node.mode === 'charging') return { label: 'Charging', icon: '↻', cls: 'chg' };
+      const seen = latestSeen(node);
+      if (!seen) return { label: 'Awaiting first reading', icon: '◷', cls: 'awaiting' };
+      if (isStale(seen)) return { label: 'No signal', icon: '!', cls: 'offline' };
+      return { label: 'Monitoring', icon: '✓', cls: 'op' };
+    }
+
+    function batteryText(node) {
+      const mv = node.battery_mv ?? node.latest_battery_mv;
+      return mv == null ? 'No data' : `${(mv / 1000).toFixed(2)} V${mv < 3150 ? ' · Low' : ''}`;
+    }
+
+    async function loadDevices() {
+      $('page-error').textContent = '';
+      try {
+        [nodes, sites] = await Promise.all([j('/api/nodes'), j('/api/sites')]);
+        renderDevices();
+        if (setupNodeId) renderSetupProgress();
+      } catch (error) {
+        $('page-error').textContent = error.message;
+      }
+    }
+
+    function renderDevices() {
+      $('device-rows').innerHTML = nodes.map(node => {
+        const status = deviceStatus(node);
+        const seen = latestSeen(node);
+        const modeButton = node.mode === 'charging'
+          ? `<button class="btn" type="button" onclick="changeMode('${esc(node.node_id)}','operational')">Resume monitoring</button>`
+          : `<button class="btn alt" type="button" onclick="changeMode('${esc(node.node_id)}','charging')">Pause monitoring to recharge</button>`;
+        return `<tr>
+          <td><strong>${esc(node.node_id)}</strong>${node.device_id == null ? '' : `<div class="mute">ID #${esc(node.device_id)}</div>`}</td>
+          <td>${esc(node.site_name || 'Unassigned')}</td>
+          <td>${esc(batteryText(node))}</td>
+          <td>${node.latest_rssi == null ? 'No data' : `${esc(node.latest_rssi)} dBm`}</td>
+          <td>${seen ? `${esc(relativeTime(seen))}<div class="mute">${new Date(seen).toLocaleString()}</div>` : 'Not seen yet'}</td>
+          <td><span class="badge ${status.cls}">${status.icon} ${status.label}</span></td>
+          <td><div class="device-actions">${modeButton}<button class="btn alt" type="button" onclick="setBaseline('${esc(node.node_id)}')">Set sensor baseline</button></div>
+            <div class="mute">Mode: ${node.mode === 'charging' ? 'Charging' : 'Monitoring'}</div></td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="7">No sensors are registered yet.</td></tr>';
+    }
+
+    async function changeMode(nodeId, mode) {
+      try {
+        await j('/api/nodes/' + encodeURIComponent(nodeId) + '/mode', { mode });
+        toast(mode === 'charging' ? `Sensor ${nodeId} paused for charging.` : `Sensor ${nodeId} resumed monitoring.`);
+        await loadDevices();
+      } catch (error) {
+        toast(error.message);
+      }
+    }
+
+    async function setBaseline(nodeId) {
+      try {
+        const result = await j('/api/nodes/' + encodeURIComponent(nodeId) + '/tare', {});
+        toast(`Sensor baseline set at ${result.tare_mm} mm.`);
+        await loadDevices();
+      } catch (error) {
+        toast(error.message);
+      }
+    }
+
+    async function openSetup() {
+      $('setup-panel').hidden = false;
+      $('register-form').hidden = false;
+      $('setup-progress').hidden = true;
+      try {
+        sites = await j('/api/sites');
+        $('setup-site').innerHTML = sites.map(site =>
+          `<option value="${site.site_id}">${esc(site.name)}</option>`
+        ).join('');
+        if (!sites.length) $('setup-site').innerHTML = '<option value="">Add a site before registering a sensor</option>';
+      } catch (error) {
+        toast(error.message);
+      }
+      $('setup-panel').scrollIntoView({ behavior: 'smooth' });
+    }
+
+    function closeSetup() {
+      $('setup-panel').hidden = true;
+      setupNodeId = null;
+      poweredOn = false;
+    }
+
+    async function registerSensor(event) {
+      event.preventDefault();
+      const siteId = $('setup-site').value;
+      if (!siteId) return toast('Add a site before registering a sensor.');
+      const deviceId = $('setup-device').value;
+      try {
+        const node = await j(`/api/sites/${encodeURIComponent(siteId)}/nodes`, {
+          node_id: $('setup-node').value.trim(),
+          device_id: deviceId ? Number(deviceId) : null,
+        });
+        setupNodeId = node.node_id;
+        $('register-form').hidden = true;
+        $('setup-progress').hidden = false;
+        $('step-1').setAttribute('aria-current', 'step');
+        $('setup-message').textContent = `Sensor ${node.node_id} registered. Power it on, then wait for its first report.`;
+        await loadDevices();
+        renderSetupProgress();
+      } catch (error) {
+        toast(error.message);
+      }
+    }
+
+    function confirmPowerOn() {
+      poweredOn = true;
+      $('step-1').removeAttribute('aria-current');
+      $('step-2').setAttribute('aria-current', 'step');
+      $('setup-message').textContent = `Power-on confirmed. Waiting for the first reading from ${setupNodeId}.`;
+      renderSetupProgress();
+    }
+
+    async function checkFirstReading() {
+      await loadDevices();
+      renderSetupProgress();
+    }
+
+    function renderSetupProgress() {
+      if (!setupNodeId) return;
+      const node = nodes.find(item => item.node_id === setupNodeId);
+      const hasReading = Boolean(node && node.latest_reading_time);
+      $('power-on-button').disabled = poweredOn;
+      $('confirm-level-button').hidden = !hasReading;
+      $('check-reading-button').hidden = hasReading;
+      if (hasReading) {
+        $('step-2').removeAttribute('aria-current');
+        $('step-3').removeAttribute('aria-current');
+        $('step-4').setAttribute('aria-current', 'step');
+        $('setup-message').textContent = `First reading received: ${node.latest_tof_mm} mm. Confirm this looks reasonable before setting the baseline.`;
+      } else {
+        $('step-3').setAttribute('aria-current', 'step');
+        $('setup-message').textContent = poweredOn
+          ? `Sensor ${setupNodeId} is registered and powered on. Waiting for a first reading.`
+          : `Sensor ${setupNodeId} is registered. Power it on to begin receiving readings.`;
+      }
+    }
+
+    async function confirmLevel() {
+      const node = nodes.find(item => item.node_id === setupNodeId);
+      if (!node || node.latest_tof_mm == null) return toast('No sensor reading is available to confirm.');
+      if (!confirm(`Confirm the sensor distance is ${node.latest_tof_mm} mm and set it as the baseline?`)) return;
+      try {
+        const result = await j('/api/nodes/' + encodeURIComponent(setupNodeId) + '/tare', {});
+        await loadDevices();
+        $('step-4').removeAttribute('aria-current');
+        $('step-5').setAttribute('aria-current', 'step');
+        $('setup-message').textContent = `Sensor setup complete. Baseline saved at ${result.tare_mm} mm.`;
+        $('step-5').removeAttribute('aria-current');
+      } catch (error) {
+        toast(error.message);
+      }
+    }
+
+    (async () => {
+      const user = await who();
+      if (user.role !== 'admin') {
+        location.href = '/dashboard.html';
+        return;
+      }
+      try {
+        const settings = await j('/api/settings');
+        window.sedrionSilentHours = settings.silent_hours;
+      } catch (error) {
+        $('page-error').textContent = error.message;
+      }
+      await loadDevices();
+    })();
+  </script>
+</body>
+</html>
