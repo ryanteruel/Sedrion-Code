@@ -12,8 +12,8 @@ h2{font-size:1.1rem;margin:0 0 .7rem}
 .brand{display:flex;align-items:center;gap:.5rem;font-size:1.25rem;color:#fff;text-decoration:none}
 .brand i{width:14px;height:20px;background:var(--water);border-radius:50%/65% 65% 35% 35%}
 .who{display:flex;align-items:center;gap:.8rem;font-size:.9rem;color:rgba(255,255,255,.75)}
-.who a{display:inline-flex;align-items:center;min-height:44px;padding:.2rem;color:rgba(255,255,255,.85);text-decoration:none;transition:color .2s}
-.who a:hover{color:#fff}
+.who a{display:inline-flex;align-items:center;min-height:44px;padding:.2rem .65rem;border-radius:6px;color:rgba(255,255,255,.85);text-decoration:none;transition:color .2s,background .2s}
+.who a:hover{color:#fff;background:rgba(255,255,255,.14)}
 .top .btn.alt{color:#fff;border-color:rgba(255,255,255,.45)}
 .top .btn.alt:hover{background:rgba(255,255,255,.15);color:#fff;border-color:#fff}
 
@@ -66,8 +66,9 @@ textarea{font:inherit}
 /* ── Fade-up keyframes ── */
 @keyframes fadeUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
 
-/* ── Stagger animation for table rows ── */
-tbody tr{animation:fadeUp .3s ease both}
+/* ── Stagger animation & hover highlight for table rows ── */
+tbody tr{animation:fadeUp .3s ease both;transition:background .18s ease}
+tbody tr:hover{background:#e8f1f5}
 tbody tr:nth-child(1){animation-delay:.05s}
 tbody tr:nth-child(2){animation-delay:.1s}
 tbody tr:nth-child(3){animation-delay:.15s}
