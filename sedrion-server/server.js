@@ -192,13 +192,28 @@ async function start() {
     if (!first_name || !last_name || !email || !password) {
       return res.status(400).json({ error: 'All fields are required.' });
     }
+    const cleanEmail = String(email).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
     try {
-      const cleanEmail = email.trim().toLowerCase();
-      const fullName = `${first_name.trim()} ${last_name.trim()}`;
-      const nameSlug = first_name.trim().toLowerCase().replace(/[^a-z0-9]/g, '') || 'volunteer';
+      const existing = await db.getUserByUsername(cleanEmail);
+      if (existing) {
+        if (existing.is_active === false) {
+          return res.status(409).json({
+            error: 'An account with this email is already pending admin approval.',
+            code: 'ACCOUNT_PENDING_APPROVAL',
+          });
+        }
+        return res.status(409).json({
+          error: 'An account with this email already exists. Please sign in.',
+        });
+      }
+
+      const fullName = `${String(first_name).trim()} ${String(last_name).trim()}`;
+      const nameSlug = String(first_name).trim().toLowerCase().replace(/[^a-z0-9]/g, '') || 'volunteer';
       const randomHex = crypto.randomBytes(3).toString('hex');
       const finalNtfyTopic = `sedrion-muntinlupa-${nameSlug}-${randomHex}`;
-      const activationCode = generateSixDigitCode();
 
       const user = await auth.registerUser(cleanEmail, password, 'cleaner', {
         fullName,
@@ -207,93 +222,21 @@ async function start() {
         avatarUrl: null,
         ntfyTopic: finalNtfyTopic,
         isActive: false,
-        activationCode,
+        activationCode: null,
       });
 
-      // Email #2: Send 6-digit activation code
-      await mailer.sendActivationEmail({
-        to: cleanEmail,
-        firstName: first_name.trim(),
-        code: activationCode,
-      });
-
-      res.json({
-        requiresActivation: true,
-        email: cleanEmail,
-        ntfy_topic: user.ntfy_topic,
+      res.status(201).json({
+        pendingApproval: true,
+        email: user.username,
+        message: 'Account created! An administrator must accept your account before you can sign in.',
       });
     } catch (err) {
-      res.status(400).json({ error: err.message });
-    }
-  });
-
-  app.post('/api/activate', async (req, res) => {
-    const { email, code } = req.body;
-    if (!email || !code) {
-      return res.status(400).json({ error: 'Email and 6-digit activation code are required.' });
-    }
-    try {
-      const cleanEmail = email.trim().toLowerCase();
-      const user = await db.getUserByUsername(cleanEmail);
-      if (!user) return res.status(404).json({ error: 'Account not found.' });
-
-      if (user.is_active) {
-        req.session.user = {
-          user_id: user.user_id,
-          username: user.username,
-          role: user.role,
-        };
-        return res.json({ success: true, alreadyActive: true });
+      if (err.code === '23505') {
+        return res.status(409).json({
+          error: 'An account with this email already exists.',
+        });
       }
-
-      if (String(user.activation_code || '').trim() !== String(code).trim()) {
-        return res.status(400).json({ error: 'Invalid 6-digit activation code.' });
-      }
-
-      const activated = await db.activateUser(user.user_id);
-
-      const firstName = (activated.full_name || 'Volunteer').split(' ')[0];
-      mailer.sendWelcomeEmail({
-        to: cleanEmail,
-        firstName,
-        fullName: activated.full_name || firstName,
-        ntfyTopic: activated.ntfy_topic,
-      }).catch(mailErr => console.error('[WELCOME EMAIL ERROR]', mailErr.message));
-
-      req.session.user = {
-        user_id: activated.user_id,
-        username: activated.username,
-        role: activated.role,
-      };
-
-      res.json({ success: true, user: req.session.user, ntfy_topic: activated.ntfy_topic });
-    } catch (err) {
-      console.error('[ACTIVATE ERROR]', err);
-      res.status(500).json({ error: err.message || 'Failed to activate account.' });
-    }
-  });
-  app.post('/api/resend-activation', async (req, res) => {
-    const cleanEmail = (req.body.email || '').trim().toLowerCase();
-    if (!cleanEmail) return res.status(400).json({ error: 'Email is required.' });
-    try {
-      const user = await db.getUserByUsername(cleanEmail);
-      if (!user) return res.status(404).json({ error: 'Account not found.' });
-      if (user.is_active) return res.status(400).json({ error: 'Account is already activated.' });
-
-      const newCode = generateSixDigitCode();
-      await db.setActivationCode(user.user_id, newCode);
-
-      const firstName = (user.full_name || 'Volunteer').split(' ')[0];
-      await mailer.sendActivationEmail({
-        to: cleanEmail,
-        firstName,
-        code: newCode,
-      });
-
-      res.json({ success: true });
-    } catch (err) {
-      console.error(err);
-      res.status(500).json({ error: 'Failed to resend activation code.' });
+      res.status(400).json({ error: err.message || 'Registration failed.' });
     }
   });
 
@@ -307,11 +250,11 @@ async function start() {
       req.session.user = user;
       res.json(user);
     } catch (err) {
-      if (err.code === 'ACCOUNT_NOT_ACTIVATED') {
+      if (err.code === 'ACCOUNT_PENDING_APPROVAL' || err.code === 'ACCOUNT_NOT_ACTIVATED') {
         return res.status(403).json({
-          error: 'Account not activated yet. Check your email for the 6-digit code.',
-          code: 'ACCOUNT_NOT_ACTIVATED',
-          email: err.user.username,
+          error: 'Your account is waiting for admin approval. An administrator must accept it before you can sign in.',
+          code: 'ACCOUNT_PENDING_APPROVAL',
+          email: err.user?.username,
         });
       }
       res.status(500).json({ error: 'Login failed' });
@@ -327,6 +270,9 @@ async function start() {
       const user = await db.getUserByUsername(cleanEmail);
       if (!user) {
         return res.status(404).json({ error: 'No account found with that email address.' });
+      }
+      if (user.is_active === false) {
+        return res.status(403).json({ error: 'Your account is waiting for admin approval.' });
       }
 
       const code = generateSixDigitCode();
@@ -401,10 +347,35 @@ async function start() {
     res.json(req.session.user);
   });
 
-  // ---------- Admin: manage user roles ----------
+  // ---------- Admin: manage user accounts & roles ----------
   app.get('/api/users', auth.requireAdmin, async (req, res) => {
-    const users = await db.getAllUsers();
-    res.json(users);
+    try {
+      const users = await db.getAllUsers();
+      res.json(users);
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to load user accounts.' });
+    }
+  });
+
+  app.post('/api/users/:userId/approve', auth.requireAdmin, async (req, res) => {
+    try {
+      const updated = await db.activateUser(req.params.userId);
+      if (!updated) return res.status(404).json({ error: 'Account not found.' });
+      if (updated.username && updated.username.includes('@')) {
+        const firstName = (updated.full_name || 'Volunteer').split(' ')[0];
+        mailer.sendWelcomeEmail({
+          to: updated.username,
+          firstName,
+          fullName: updated.full_name || firstName,
+          ntfyTopic: updated.ntfy_topic,
+        }).catch(mailErr => console.error('[WELCOME EMAIL ERROR]', mailErr.message));
+      }
+      res.json(updated);
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to approve account.' });
+    }
   });
 
   app.patch('/api/users/:userId/role', auth.requireAdmin, async (req, res) => {
@@ -412,8 +383,31 @@ async function start() {
     if (!['admin', 'cleaner'].includes(role)) {
       return res.status(400).json({ error: 'role must be admin or cleaner' });
     }
-    const updated = await db.updateUserRole(req.params.userId, role);
-    res.json(updated);
+    if (Number(req.params.userId) === Number(req.session.user.user_id) && role !== 'admin') {
+      return res.status(400).json({ error: 'You cannot change your own admin role.' });
+    }
+    try {
+      const updated = await db.updateUserRole(req.params.userId, role);
+      if (!updated) return res.status(404).json({ error: 'Account not found.' });
+      res.json(updated);
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to update account role.' });
+    }
+  });
+
+  app.delete('/api/users/:userId', auth.requireAdmin, async (req, res) => {
+    if (Number(req.params.userId) === Number(req.session.user.user_id)) {
+      return res.status(400).json({ error: 'You cannot remove your own account.' });
+    }
+    try {
+      const deleted = await db.deleteUser(req.params.userId);
+      if (!deleted) return res.status(404).json({ error: 'Account not found.' });
+      res.json({ success: true, deleted });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to remove account.' });
+    }
   });
 
   app.get('/api/cleaners', auth.requireAdmin, async (req, res) => {

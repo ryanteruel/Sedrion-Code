@@ -183,6 +183,7 @@
       <nav class="top-links" id="admin-nav" aria-label="Admin pages" hidden>
         <a href="/devices.html">Devices</a>
         <a href="/cleaners.html">Cleaners</a>
+        <a href="/accounts.html">Accounts</a>
         <a href="/settings.html">Settings</a>
         <a href="/reports.html">Reports</a>
       </nav>
@@ -221,6 +222,7 @@
       <div class="metric"><strong id="metric-next">–</strong><span>Next predicted clearing <span class="info" tabindex="0" role="img" title="Estimated from recent sensor readings and site history; it is a forecast, not a confirmed deadline." aria-label="Forecast based on recent sensor readings and site history">ⓘ</span></span></div>
     </section>
     <div class="alert-banner" id="alert-banner" role="alert" hidden></div>
+    <div class="alert-banner" id="pending-accounts-banner" style="border-color:var(--water);background:#edf5f6;color:var(--ink)" hidden></div>
 
     <!-- Worker / Cleaner Assignments -->
     <section class="panel" id="mine" hidden>
@@ -710,9 +712,18 @@
         $('admin-nav').hidden = false;
         $('demo-toggle').hidden = false;
         try {
-          const settings = await j('/api/settings');
+          const [settings, users] = await Promise.all([
+            j('/api/settings'),
+            j('/api/users'),
+          ]);
           DATA_STALE_HOURS = settings.silent_hours;
           window.sedrionSilentHours = settings.silent_hours;
+          const pendingCount = users.filter(user => user.is_active === false).length;
+          if (pendingCount > 0) {
+            const banner = $('pending-accounts-banner');
+            banner.innerHTML = `<strong>${pendingCount}</strong> account ${pendingCount === 1 ? 'request is' : 'requests are'} waiting for your approval. <a href="/accounts.html">Review in Accounts</a>`;
+            banner.hidden = false;
+          }
         } catch (error) {
           toast(error.message);
         }

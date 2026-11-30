@@ -30,12 +30,12 @@ async function updateUserRole(userId, newRole) {
 
 async function getAllUsers() {
   const result = await pool.query(
-    `SELECT u.user_id, u.username, u.role, u.full_name, u.deployment_area, u.contact_number, u.avatar_url, u.ntfy_topic, u.created_at,
+    `SELECT u.user_id, u.username, u.role, u.full_name, u.deployment_area, u.contact_number, u.avatar_url, u.ntfy_topic, u.is_active, u.created_at,
             COUNT(a.id) FILTER (WHERE a.status != 'completed')::int AS active_tasks
      FROM users u
      LEFT JOIN assignments a ON a.assigned_to = u.user_id
      GROUP BY u.user_id
-     ORDER BY u.deployment_area ASC, u.username ASC`
+     ORDER BY u.is_active ASC, u.created_at DESC, u.username ASC`
   );
   return result.rows;
 }
@@ -49,7 +49,7 @@ async function getNtfyTopics() {
 }
 
 async function getUserByUsername(username) {
-  const result = await pool.query('SELECT * FROM users WHERE username = $1', [username]);
+  const result = await pool.query('SELECT * FROM users WHERE LOWER(username) = LOWER($1)', [String(username || '').trim()]);
   return result.rows[0];
 }
 
@@ -87,6 +87,14 @@ async function updateUserPassword(userId, passwordHash) {
     [passwordHash, userId]
   );
   return result.rows[0];
+}
+
+async function deleteUser(userId) {
+  const result = await pool.query(
+    `DELETE FROM users WHERE user_id = $1 RETURNING user_id, username`,
+    [userId]
+  );
+  return result.rows[0] || null;
 }
 
 // ---------- Sites ----------
@@ -547,7 +555,7 @@ async function completeAssignment(assignmentId) {
 }
 
 module.exports = {
-  query, activateUser, setActivationCode, updateUserPassword,
+  query, activateUser, setActivationCode, updateUserPassword, deleteUser,
   updateUserRole, getAllUsers, getNtfyTopics, getUserByUsername, createUser,
   createSite, getAllSites, getSiteById, updateSiteHeading, deleteSite, updateSiteImage,
   createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite, tareNode,

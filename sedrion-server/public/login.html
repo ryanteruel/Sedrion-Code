@@ -106,7 +106,7 @@
     <form class="panel" onsubmit="go(event)">
       <div class="tabs">
         <button type="button" id="tab-login" class="btn" onclick="setMode('login')">Sign in</button>
-        <button type="button" id="tab-reg" class="btn alt" onclick="setMode('register')">Volunteer</button>
+        <button type="button" id="tab-reg" class="btn alt" onclick="setMode('register')">Create account</button>
       </div>
 
       <!-- Sign In Fields -->
@@ -189,33 +189,10 @@
     </div>
   </div>
 
-  <!-- Pop-Up Window 2: Account Activation -->
-  <div id="activate-modal" class="modal-backdrop" hidden>
-    <div class="panel modal-card">
-      <div class="modal-head">
-        <h3>Activate Account</h3>
-        <button type="button" class="close-x" onclick="closeActivateModal()" aria-label="Close">&times;</button>
-      </div>
-      <form onsubmit="submitActivation(event)">
-        <p class="mute" style="margin:0 0 .8rem;font-size:.9rem;">
-          Enter the 6-digit activation code sent to <strong id="act-email-label"></strong>.
-        </p>
-        <label for="act-code">6-Digit Activation Code</label>
-        <input id="act-code" class="code-input" inputmode="numeric" maxlength="6" required placeholder="000000">
-        <button class="btn sub-btn" id="act-btn">Activate &amp; Sign In</button>
-        <div style="text-align:center;margin-top:.6rem;">
-          <a href="#" onclick="resendActivationCode(); return false;" style="font-size:.875rem;">Resend activation code</a>
-        </div>
-      </form>
-      <p id="act-err" class="modal-err" role="alert"></p>
-    </div>
-  </div>
-
   <script src="/app.js"></script>
   <script>
     let mode = 'login';
     let fpEmailSaved = '';
-    let actEmailSaved = '';
 
     function setMode(m) {
       mode = m;
@@ -234,14 +211,14 @@
       $('p2').required = !isLogin;
       $('agree').required = !isLogin;
 
-      $('sub-btn').textContent = isLogin ? 'Sign in' : 'Volunteer';
+      $('sub-btn').textContent = isLogin ? 'Sign in' : 'Create account';
       $('tab-login').className = isLogin ? 'btn' : 'btn alt';
       $('tab-reg').className = !isLogin ? 'btn' : 'btn alt';
       $('err').textContent = '';
       $('err').className = '';
     }
 
-    // ---------- Main Sign In / Volunteer Submit ----------
+    // ---------- Main Sign In / Create Account Submit ----------
     async function go(e) {
       e.preventDefault();
       const err = $('err');
@@ -259,10 +236,6 @@
             })
           });
           const d = await r.json().catch(() => ({}));
-          if (r.status === 403 && d.code === 'ACCOUNT_NOT_ACTIVATED') {
-            openActivateModal(d.email || $('u').value.trim());
-            return;
-          }
           if (!r.ok) throw new Error(d.error || 'Login failed');
           location.href = '/dashboard.html';
         } else {
@@ -274,7 +247,7 @@
           const email = $('em').value.trim().toLowerCase();
           const btn = $('sub-btn');
           btn.disabled = true;
-          btn.textContent = 'Sending activation email...';
+          btn.textContent = 'Creating account...';
 
           const r = await fetch('/api/register', {
             method: 'POST',
@@ -288,17 +261,19 @@
           });
           const d = await r.json().catch(() => ({}));
           btn.disabled = false;
-          btn.textContent = 'Volunteer';
+          btn.textContent = 'Create account';
 
           if (!r.ok) throw new Error(d.error || 'Registration failed');
 
           setMode('login');
           $('u').value = email;
-          openActivateModal(email);
+          $('p').value = '';
+          err.className = 'ok';
+          err.textContent = d.message || 'Account created! Wait for an administrator to accept your account before signing in.';
         }
       } catch (x) {
         $('sub-btn').disabled = false;
-        $('sub-btn').textContent = mode === 'login' ? 'Sign in' : 'Volunteer';
+        $('sub-btn').textContent = mode === 'login' ? 'Sign in' : 'Create account';
         err.textContent = x.message === 'Invalid username or password'
           ? 'Wrong email/username or password.'
           : x.message;
@@ -376,57 +351,6 @@
         fpErr.textContent = x.message;
         btn.disabled = false;
         btn.textContent = 'Verify & Log In';
-      }
-    }
-
-    // ---------- Activation Modal ----------
-    function openActivateModal(email) {
-      actEmailSaved = email;
-      $('act-email-label').textContent = email;
-      $('act-code').value = '';
-      $('act-err').textContent = '';
-      $('act-err').className = 'modal-err';
-      $('activate-modal').hidden = false;
-      $('act-code').focus();
-    }
-
-    function closeActivateModal() {
-      $('activate-modal').hidden = true;
-    }
-
-    async function submitActivation(e) {
-      e.preventDefault();
-      const actErr = $('act-err');
-      const btn = $('act-btn');
-      actErr.textContent = '';
-      actErr.className = 'modal-err';
-
-      btn.disabled = true;
-      btn.textContent = 'Activating...';
-
-      try {
-        await j('/api/activate', {
-          email: actEmailSaved,
-          code: $('act-code').value.trim()
-        });
-        location.href = '/dashboard.html';
-      } catch (x) {
-        actErr.textContent = x.message;
-        btn.disabled = false;
-        btn.textContent = 'Activate & Sign In';
-      }
-    }
-
-    async function resendActivationCode() {
-      const actErr = $('act-err');
-      actErr.textContent = '';
-      actErr.className = 'modal-err';
-      try {
-        await j('/api/resend-activation', { email: actEmailSaved });
-        actErr.className = 'modal-err ok';
-        actErr.textContent = 'New 6-digit activation code sent!';
-      } catch (x) {
-        actErr.textContent = x.message;
       }
     }
   </script>

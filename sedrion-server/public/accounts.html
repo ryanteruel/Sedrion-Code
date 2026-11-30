@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sedrion: Accounts</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .page-nav { display:flex; gap:.7rem; flex-wrap:wrap; align-items:center; }
+    .table-wrap { overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; min-width:580px; }
+    th,td { text-align:left; padding:.7rem; border-bottom:1px solid var(--line); vertical-align:middle; }
+    th { background:#e5eceb; }
+    .actions { display:flex; gap:.4rem; flex-wrap:wrap; }
+    select.role-select { margin:0; width:auto; min-width:120px; padding:.45rem .6rem; }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/dashboard.html"><i></i>Sedrion</a>
+    <div class="who page-nav">
+      <a href="/dashboard.html">Sites</a><a href="/devices.html">Devices</a><a href="/cleaners.html">Cleaners</a><a href="/settings.html">Settings</a><a href="/reports.html">Reports</a>
+      <span id="who"></span><button class="btn alt" onclick="logout()">Sign out</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <h1>User accounts</h1>
+    <p class="mute">Review new account requests and manage dashboard access. Only administrators can accept new accounts.</p>
+    <p id="error" class="bad" role="alert"></p>
+
+    <section class="panel table-wrap">
+      <h2>Pending approval</h2>
+      <table>
+        <thead><tr><th>Name</th><th>Email / Username</th><th>Requested</th><th>Actions</th></tr></thead>
+        <tbody id="pending-rows"><tr><td colspan="4">Loading requests…</td></tr></tbody>
+      </table>
+    </section>
+
+    <section class="panel table-wrap">
+      <h2>Active accounts</h2>
+      <table>
+        <thead><tr><th>Name</th><th>Email / Username</th><th>Role</th><th>Actions</th></tr></thead>
+        <tbody id="active-rows"><tr><td colspan="4">Loading accounts…</td></tr></tbody>
+      </table>
+    </section>
+  </main>
+  <div class="toast" id="toast"></div>
+  <script src="/app.js"></script>
+  <script>
+    let me = null;
+
+    async function loadAccounts() {
+      $('error').textContent = '';
+      try {
+        const users = await j('/api/users');
+        const pending = users.filter(user => user.is_active === false);
+        const active = users.filter(user => user.is_active !== false);
+
+        $('pending-rows').innerHTML = pending.map(user => `<tr>
+          <td>${esc(user.full_name || '—')}</td>
+          <td>${esc(user.username)}</td>
+          <td>${esc(relativeTime(user.created_at))}</td>
+          <td><div class="actions">
+            <button class="btn" type="button" onclick="approveAccount(${user.user_id})">Accept</button>
+            <button class="btn alt" type="button" onclick="removeAccount(${user.user_id}, ${JSON.stringify(user.username)}, true)">Decline</button>
+          </div></td>
+        </tr>`).join('') || '<tr><td colspan="4">No accounts waiting for approval.</td></tr>';
+
+        $('active-rows').innerHTML = active.map(user => {
+          const isSelf = Number(user.user_id) === Number(me.user_id);
+          return `<tr>
+            <td>${esc(user.full_name || '—')}${isSelf ? ' <span class="mute">(you)</span>' : ''}</td>
+            <td>${esc(user.username)}</td>
+            <td>
+              <select class="role-select" aria-label="Role for ${esc(user.username)}" ${isSelf ? 'disabled' : ''} onchange="changeRole(${user.user_id}, this.value)">
+                <option value="cleaner" ${user.role === 'cleaner' ? 'selected' : ''}>cleaner</option>
+                <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>admin</option>
+              </select>
+            </td>
+            <td><div class="actions">
+              <button class="btn alt" type="button" ${isSelf ? 'disabled' : ''} onclick="removeAccount(${user.user_id}, ${JSON.stringify(user.username)}, false)">Remove</button>
+            </div></td>
+          </tr>`;
+        }).join('') || '<tr><td colspan="4">No active accounts.</td></tr>';
+      } catch (error) {
+        $('error').textContent = error.message;
+      }
+    }
+
+    async function approveAccount(userId) {
+      $('error').textContent = '';
+      try {
+        await j(`/api/users/${userId}/approve`, {});
+        toast('Account accepted.');
+        await loadAccounts();
+      } catch (error) {
+        $('error').textContent = error.message;
+      }
+    }
+
+    async function changeRole(userId, role) {
+      $('error').textContent = '';
+      try {
+        await j(`/api/users/${userId}/role`, { role }, 'PATCH');
+        toast('Account role updated.');
+        await loadAccounts();
+      } catch (error) {
+        $('error').textContent = error.message;
+        await loadAccounts();
+      }
+    }
+
+    async function removeAccount(userId, username, isPending) {
+      const promptText = isPending
+        ? `Decline and delete pending request for ${username}?`
+        : `Remove account ${username}?`;
+      if (!confirm(promptText)) return;
+      $('error').textContent = '';
+      try {
+        await j(`/api/users/${userId}`, null, 'DELETE');
+        toast(isPending ? 'Account request declined.' : 'Account removed.');
+        await loadAccounts();
+      } catch (error) {
+        $('error').textContent = error.message;
+      }
+    }
+
+    (async () => {
+      me = await who();
+      if (me.role !== 'admin') return location.replace('/dashboard.html');
+      await loadAccounts();
+    })();
+  </script>
+</body>
+</html>

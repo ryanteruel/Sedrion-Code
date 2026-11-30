@@ -18,15 +18,18 @@ async function registerUser(username, password, role = 'cleaner', profile = {}) 
 }
 
 async function verifyLogin(username, password) {
-  const user = await db.getUserByUsername(username);
+  const clean = String(username || '').trim();
+  if (!clean || !password) return null;
+
+  const user = await db.getUserByUsername(clean);
   if (!user) return null;
 
   const match = await bcrypt.compare(password, user.password_hash);
   if (!match) return null;
 
   if (user.is_active === false) {
-    const err = new Error('Account not activated');
-    err.code = 'ACCOUNT_NOT_ACTIVATED';
+    const err = new Error('Your account is pending admin approval.');
+    err.code = 'ACCOUNT_PENDING_APPROVAL';
     err.user = { user_id: user.user_id, username: user.username, full_name: user.full_name };
     throw err;
   }
