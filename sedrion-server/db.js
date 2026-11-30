@@ -30,7 +30,7 @@ async function updateUserRole(userId, newRole) {
 
 async function getAllUsers() {
   const result = await pool.query(
-    `SELECT u.user_id, u.username, u.role, u.full_name, u.deployment_area, u.contact_number, u.avatar_url, u.ntfy_topic, u.is_active, u.created_at,
+    `SELECT u.user_id, u.username, u.email, u.role, u.full_name, u.deployment_area, u.contact_number, u.avatar_url, u.ntfy_topic, u.is_active, u.created_at,
             COUNT(a.id) FILTER (WHERE a.status != 'completed')::int AS active_tasks
      FROM users u
      LEFT JOIN assignments a ON a.assigned_to = u.user_id
@@ -49,16 +49,30 @@ async function getNtfyTopics() {
 }
 
 async function getUserByUsername(username) {
-  const result = await pool.query('SELECT * FROM users WHERE LOWER(username) = LOWER($1)', [String(username || '').trim()]);
+  const clean = String(username || '').trim();
+  const result = await pool.query(
+    'SELECT * FROM users WHERE LOWER(username) = LOWER($1) OR LOWER(email) = LOWER($1)',
+    [clean]
+  );
   return result.rows[0];
 }
 
-async function createUser({ username, passwordHash, role = 'cleaner', fullName = null, deploymentArea = 'Unassigned', contactNumber = null, avatarUrl = null, ntfyTopic = null, isActive = true, activationCode = null }) {
+async function getUserByEmail(email) {
+  const clean = String(email || '').trim();
+  if (!clean) return null;
   const result = await pool.query(
-    `INSERT INTO users (username, password_hash, role, full_name, deployment_area, contact_number, avatar_url, ntfy_topic, is_active, activation_code)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-     RETURNING user_id, username, role, full_name, deployment_area, contact_number, avatar_url, ntfy_topic, is_active, created_at`,
-    [username, passwordHash, role, fullName, deploymentArea, contactNumber, avatarUrl, ntfyTopic, isActive, activationCode]
+    'SELECT * FROM users WHERE LOWER(email) = LOWER($1) OR LOWER(username) = LOWER($1)',
+    [clean]
+  );
+  return result.rows[0];
+}
+
+async function createUser({ username, email = null, passwordHash, role = 'cleaner', fullName = null, deploymentArea = 'Unassigned', contactNumber = null, avatarUrl = null, ntfyTopic = null, isActive = true, activationCode = null }) {
+  const result = await pool.query(
+    `INSERT INTO users (username, email, password_hash, role, full_name, deployment_area, contact_number, avatar_url, ntfy_topic, is_active, activation_code)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+     RETURNING user_id, username, email, role, full_name, deployment_area, contact_number, avatar_url, ntfy_topic, is_active, created_at`,
+    [username, email, passwordHash, role, fullName, deploymentArea, contactNumber, avatarUrl, ntfyTopic, isActive, activationCode]
   );
   return result.rows[0];
 }
@@ -67,7 +81,7 @@ async function activateUser(userId) {
   const result = await pool.query(
     `UPDATE users SET is_active = TRUE, activation_code = NULL
      WHERE user_id = $1
-     RETURNING user_id, username, role, full_name, ntfy_topic, is_active`,
+     RETURNING user_id, username, email, role, full_name, ntfy_topic, is_active`,
     [userId]
   );
   return result.rows[0];
@@ -556,7 +570,7 @@ async function completeAssignment(assignmentId) {
 
 module.exports = {
   query, activateUser, setActivationCode, updateUserPassword, deleteUser,
-  updateUserRole, getAllUsers, getNtfyTopics, getUserByUsername, createUser,
+  updateUserRole, getAllUsers, getNtfyTopics, getUserByUsername, getUserByEmail, createUser,
   createSite, getAllSites, getSiteById, updateSiteHeading, deleteSite, updateSiteImage,
   createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite, tareNode,
   setNodeMode, updateNodeTelemetry,

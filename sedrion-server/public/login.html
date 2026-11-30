@@ -10,30 +10,77 @@
       display: grid;
       place-items: center;
       padding: 1rem;
+      background: linear-gradient(135deg, #e8eeef 0%, #d4dfe1 50%, #c3d1d4 100%);
+      min-height: 100vh;
     }
     .box {
-      width: min(400px, 100%);
+      width: min(420px, 100%);
+      animation: fadeUp .5s ease both;
+    }
+
+    /* ── Logo row ── */
+    .logo-row {
+      display: flex;
+      align-items: center;
+      gap: .6rem;
+      margin-bottom: .2rem;
+    }
+    .logo-drop {
+      width: 22px;
+      height: 32px;
+      background: var(--water);
+      border-radius: 50%/65% 65% 35% 35%;
+      animation: dropPulse 2.5s ease-in-out infinite;
+    }
+    @keyframes dropPulse {
+      0%,100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.08); opacity: .85; }
     }
     .big {
       font: 800 clamp(3rem, 12vw, 5rem)/.9 Archivo, sans-serif;
-      margin: 0 0 .6rem;
+      margin: 0;
       letter-spacing: -.04em;
     }
+
+    /* ── Tab navigation ── */
     .tabs {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: .5rem;
-      margin-bottom: 1rem;
+      display: flex;
+      gap: 0;
+      margin-bottom: 1.2rem;
+      border-bottom: 2px solid var(--line);
     }
-    .tabs .btn {
-      padding: .55rem;
-      font-size: .9rem;
+    .tab-btn {
+      flex: 1;
+      background: none;
+      border: none;
+      padding: .7rem .5rem;
+      font: 600 .95rem 'Public Sans', sans-serif;
+      color: var(--mute);
+      cursor: pointer;
+      border-bottom: 3px solid transparent;
+      margin-bottom: -2px;
+      transition: color .2s, border-color .2s;
+      min-height: 44px;
     }
+    .tab-btn:hover { color: var(--ink); }
+    .tab-btn.active {
+      color: var(--ink);
+      border-bottom-color: var(--water);
+    }
+
     .box .sub-btn {
       width: 100%;
       padding: .8rem;
       margin-top: .4rem;
     }
+
+    /* ── Name row side-by-side ── */
+    .name-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0 .8rem;
+    }
+
     .check-row {
       display: flex;
       align-items: flex-start;
@@ -55,11 +102,22 @@
     #err.ok, .modal-err.ok {
       color: #136f42;
     }
-    /* Pop-up Modal Window */
+
+    /* ── Forgot link ── */
+    .forgot-link {
+      font-size: .875rem;
+      color: var(--mute);
+      text-decoration: none;
+      transition: color .2s;
+    }
+    .forgot-link:hover { color: var(--water); }
+
+    /* ── Modal ── */
     .modal-backdrop {
       position: fixed;
       inset: 0;
       background: rgba(15, 23, 42, 0.55);
+      backdrop-filter: blur(4px);
       display: grid;
       place-items: center;
       padding: 1rem;
@@ -71,6 +129,7 @@
     .modal-card {
       width: min(390px, 100%);
       position: relative;
+      animation: fadeUp .3s ease both;
     }
     .modal-head {
       display: flex;
@@ -78,9 +137,7 @@
       align-items: center;
       margin-bottom: .6rem;
     }
-    .modal-head h3 {
-      margin: 0;
-    }
+    .modal-head h3 { margin: 0; }
     .close-x {
       background: none;
       border: none;
@@ -96,17 +153,28 @@
       letter-spacing: .35rem;
       text-align: center;
     }
+
+    /* ── Username hint ── */
+    .field-hint {
+      font-size: .78rem;
+      color: var(--mute);
+      margin: -.4rem 0 .6rem;
+    }
+    .field-hint.bad { color: var(--bad); }
   </style>
 </head>
 <body>
   <main class="box">
-    <p class="big">Sedrion</p>
+    <div class="logo-row">
+      <div class="logo-drop"></div>
+      <p class="big">Sedrion</p>
+    </div>
     <p class="mute" style="margin:0 0 1.4rem">Know which drain filter fills next, before it floods.</p>
 
     <form class="panel" onsubmit="go(event)">
       <div class="tabs">
-        <button type="button" id="tab-login" class="btn" onclick="setMode('login')">Sign in</button>
-        <button type="button" id="tab-reg" class="btn alt" onclick="setMode('register')">Create account</button>
+        <button type="button" id="tab-login" class="tab-btn active" onclick="setMode('login')">Sign in</button>
+        <button type="button" id="tab-reg" class="tab-btn" onclick="setMode('register')">Create account</button>
       </div>
 
       <!-- Sign In Fields -->
@@ -118,25 +186,34 @@
         <input id="p" type="password" autocomplete="current-password" required>
 
         <div style="text-align:right;margin:.1rem 0 .6rem;">
-          <a href="#" onclick="openForgotModal(); return false;" style="font-size:.875rem;">Forgot password?</a>
+          <a href="#" class="forgot-link" onclick="openForgotModal(); return false;">Forgot password?</a>
         </div>
       </div>
 
-      <!-- Volunteer Registration Fields -->
+      <!-- Registration Fields -->
       <div id="reg-fields" hidden>
-        <label for="fn">First Name</label>
-        <input id="fn" autocomplete="given-name" placeholder="Juan">
+        <div class="name-row">
+          <div>
+            <label for="fn">First Name</label>
+            <input id="fn" autocomplete="given-name" placeholder="Juan">
+          </div>
+          <div>
+            <label for="ln">Last Name</label>
+            <input id="ln" autocomplete="family-name" placeholder="Dela Cruz">
+          </div>
+        </div>
 
-        <label for="ln">Last Name</label>
-        <input id="ln" autocomplete="family-name" placeholder="Dela Cruz">
+        <label for="reg-username">Username</label>
+        <input id="reg-username" autocomplete="username" placeholder="juan.delacruz">
+        <p id="username-hint" class="field-hint">3–40 characters: letters, numbers, dots, hyphens, underscores.</p>
 
         <label for="em">Email</label>
         <input id="em" type="email" autocomplete="email" placeholder="juan@example.com">
 
-        <label for="p1">Enter Password</label>
+        <label for="p1">Password</label>
         <input id="p1" type="password" autocomplete="new-password">
 
-        <label for="p2">Re-enter Password</label>
+        <label for="p2">Confirm Password</label>
         <input id="p2" type="password" autocomplete="new-password">
 
         <label class="check-row" for="agree">
@@ -150,7 +227,7 @@
     </form>
   </main>
 
-  <!-- Pop-Up Window 1: Forgot Password -->
+  <!-- Pop-Up Window: Forgot Password -->
   <div id="forgot-modal" class="modal-backdrop" hidden>
     <div class="panel modal-card">
       <div class="modal-head">
@@ -181,7 +258,7 @@
 
         <button class="btn sub-btn" id="fp-verify-btn">Verify &amp; Log In</button>
         <div style="text-align:center;margin-top:.6rem;">
-          <a href="#" onclick="resetForgotModal(); return false;" style="font-size:.875rem;">Use a different email</a>
+          <a href="#" class="forgot-link" onclick="resetForgotModal(); return false;">Use a different email</a>
         </div>
       </form>
 
@@ -193,6 +270,7 @@
   <script>
     let mode = 'login';
     let fpEmailSaved = '';
+    const usernameRe = /^[a-z0-9][a-z0-9._-]{2,39}$/;
 
     function setMode(m) {
       mode = m;
@@ -206,16 +284,36 @@
 
       $('fn').required = !isLogin;
       $('ln').required = !isLogin;
+      $('reg-username').required = !isLogin;
       $('em').required = !isLogin;
       $('p1').required = !isLogin;
       $('p2').required = !isLogin;
       $('agree').required = !isLogin;
 
       $('sub-btn').textContent = isLogin ? 'Sign in' : 'Create account';
-      $('tab-login').className = isLogin ? 'btn' : 'btn alt';
-      $('tab-reg').className = !isLogin ? 'btn' : 'btn alt';
+      $('tab-login').className = isLogin ? 'tab-btn active' : 'tab-btn';
+      $('tab-reg').className = !isLogin ? 'tab-btn active' : 'tab-btn';
       $('err').textContent = '';
       $('err').className = '';
+    }
+
+    // Live username validation hint
+    const regUsername = $('reg-username');
+    if (regUsername) {
+      regUsername.addEventListener('input', () => {
+        const v = regUsername.value;
+        const hint = $('username-hint');
+        if (!v) {
+          hint.textContent = '3–40 characters: letters, numbers, dots, hyphens, underscores.';
+          hint.className = 'field-hint';
+        } else if (!usernameRe.test(v.toLowerCase())) {
+          hint.textContent = 'Must start with a letter/number and be 3–40 chars (a-z 0-9 . - _).';
+          hint.className = 'field-hint bad';
+        } else {
+          hint.textContent = 'Looks good!';
+          hint.className = 'field-hint ok';
+        }
+      });
     }
 
     // ---------- Main Sign In / Create Account Submit ----------
@@ -244,6 +342,11 @@
           if (p1 !== p2) throw new Error('Passwords do not match.');
           if (!$('agree').checked) throw new Error('Please check the agreement box.');
 
+          const username = $('reg-username').value.trim().toLowerCase();
+          if (!usernameRe.test(username)) {
+            throw new Error('Username must be 3–40 characters and start with a letter or number (a-z, 0-9, ., -, _ only).');
+          }
+
           const email = $('em').value.trim().toLowerCase();
           const btn = $('sub-btn');
           btn.disabled = true;
@@ -255,6 +358,7 @@
             body: JSON.stringify({
               first_name: $('fn').value.trim(),
               last_name: $('ln').value.trim(),
+              username,
               email,
               password: p1
             })
@@ -266,7 +370,7 @@
           if (!r.ok) throw new Error(d.error || 'Registration failed');
 
           setMode('login');
-          $('u').value = email;
+          $('u').value = username;
           $('p').value = '';
           err.className = 'ok';
           err.textContent = d.message || 'Account created! Wait for an administrator to accept your account before signing in.';

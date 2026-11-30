@@ -188,18 +188,37 @@ async function start() {
   }
 
   app.post('/api/register', async (req, res) => {
-    const { first_name, last_name, email, password } = req.body;
-    if (!first_name || !last_name || !email || !password) {
+    const { first_name, last_name, username, email, password } = req.body;
+    if (!first_name || !last_name || !username || !email || !password) {
       return res.status(400).json({ error: 'All fields are required.' });
+    }
+    const cleanUsername = String(username).trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(cleanUsername)) {
+      return res.status(400).json({
+        error: 'Username must be 3–40 characters and start with a letter or number (a-z, 0-9, ., -, _ only).',
+      });
     }
     const cleanEmail = String(email).trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
     try {
-      const existing = await db.getUserByUsername(cleanEmail);
-      if (existing) {
-        if (existing.is_active === false) {
+      const existingUsername = await db.getUserByUsername(cleanUsername);
+      if (existingUsername) {
+        if (existingUsername.is_active === false) {
+          return res.status(409).json({
+            error: 'An account with this username is already pending admin approval.',
+            code: 'ACCOUNT_PENDING_APPROVAL',
+          });
+        }
+        return res.status(409).json({
+          error: 'That username is already taken. Please choose another.',
+        });
+      }
+
+      const existingEmail = await db.getUserByEmail(cleanEmail);
+      if (existingEmail) {
+        if (existingEmail.is_active === false) {
           return res.status(409).json({
             error: 'An account with this email is already pending admin approval.',
             code: 'ACCOUNT_PENDING_APPROVAL',
@@ -215,7 +234,8 @@ async function start() {
       const randomHex = crypto.randomBytes(3).toString('hex');
       const finalNtfyTopic = `sedrion-muntinlupa-${nameSlug}-${randomHex}`;
 
-      const user = await auth.registerUser(cleanEmail, password, 'cleaner', {
+      const user = await auth.registerUser(cleanUsername, password, 'cleaner', {
+        email: cleanEmail,
         fullName,
         deploymentArea: 'Unassigned',
         contactNumber: null,
@@ -227,13 +247,14 @@ async function start() {
 
       res.status(201).json({
         pendingApproval: true,
-        email: user.username,
+        username: user.username,
+        email: user.email,
         message: 'Account created! An administrator must accept your account before you can sign in.',
       });
     } catch (err) {
       if (err.code === '23505') {
         return res.status(409).json({
-          error: 'An account with this email already exists.',
+          error: 'That username or email is already registered.',
         });
       }
       res.status(400).json({ error: err.message || 'Registration failed.' });
@@ -362,10 +383,11 @@ async function start() {
     try {
       const updated = await db.activateUser(req.params.userId);
       if (!updated) return res.status(404).json({ error: 'Account not found.' });
-      if (updated.username && updated.username.includes('@')) {
+      const recipientEmail = updated.email || (updated.username && updated.username.includes('@') ? updated.username : null);
+      if (recipientEmail) {
         const firstName = (updated.full_name || 'Volunteer').split(' ')[0];
         mailer.sendWelcomeEmail({
-          to: updated.username,
+          to: recipientEmail,
           firstName,
           fullName: updated.full_name || firstName,
           ntfyTopic: updated.ntfy_topic,

@@ -5,6 +5,7 @@ async function registerUser(username, password, role = 'cleaner', profile = {}) 
   const hash = await bcrypt.hash(password, 10);
   return db.createUser({
     username,
+    email: profile.email || null,
     passwordHash: hash,
     role,
     fullName: profile.fullName || null,

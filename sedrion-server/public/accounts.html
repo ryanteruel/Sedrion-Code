@@ -31,16 +31,16 @@
     <section class="panel table-wrap">
       <h2>Pending approval</h2>
       <table>
-        <thead><tr><th>Name</th><th>Email / Username</th><th>Requested</th><th>Actions</th></tr></thead>
-        <tbody id="pending-rows"><tr><td colspan="4">Loading requests…</td></tr></tbody>
+        <thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Requested</th><th>Actions</th></tr></thead>
+        <tbody id="pending-rows"><tr><td colspan="5">Loading requests…</td></tr></tbody>
       </table>
     </section>
 
     <section class="panel table-wrap">
       <h2>Active accounts</h2>
       <table>
-        <thead><tr><th>Name</th><th>Email / Username</th><th>Role</th><th>Actions</th></tr></thead>
-        <tbody id="active-rows"><tr><td colspan="4">Loading accounts…</td></tr></tbody>
+        <thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Actions</th></tr></thead>
+        <tbody id="active-rows"><tr><td colspan="5">Loading accounts…</td></tr></tbody>
       </table>
     </section>
   </main>
@@ -59,18 +59,20 @@
         $('pending-rows').innerHTML = pending.map(user => `<tr>
           <td>${esc(user.full_name || '—')}</td>
           <td>${esc(user.username)}</td>
+          <td>${esc(user.email || (user.username && user.username.includes('@') ? user.username : '—'))}</td>
           <td>${esc(relativeTime(user.created_at))}</td>
           <td><div class="actions">
             <button class="btn" type="button" onclick="approveAccount(${user.user_id})">Accept</button>
             <button class="btn alt" type="button" onclick="removeAccount(${user.user_id}, ${JSON.stringify(user.username)}, true)">Decline</button>
           </div></td>
-        </tr>`).join('') || '<tr><td colspan="4">No accounts waiting for approval.</td></tr>';
+        </tr>`).join('') || '<tr><td colspan="5">No accounts waiting for approval.</td></tr>';
 
         $('active-rows').innerHTML = active.map(user => {
           const isSelf = Number(user.user_id) === Number(me.user_id);
           return `<tr>
             <td>${esc(user.full_name || '—')}${isSelf ? ' <span class="mute">(you)</span>' : ''}</td>
             <td>${esc(user.username)}</td>
+            <td>${esc(user.email || (user.username && user.username.includes('@') ? user.username : '—'))}</td>
             <td>
               <select class="role-select" aria-label="Role for ${esc(user.username)}" ${isSelf ? 'disabled' : ''} onchange="changeRole(${user.user_id}, this.value)">
                 <option value="cleaner" ${user.role === 'cleaner' ? 'selected' : ''}>cleaner</option>
@@ -81,7 +83,7 @@
               <button class="btn alt" type="button" ${isSelf ? 'disabled' : ''} onclick="removeAccount(${user.user_id}, ${JSON.stringify(user.username)}, false)">Remove</button>
             </div></td>
           </tr>`;
-        }).join('') || '<tr><td colspan="4">No active accounts.</td></tr>';
+        }).join('') || '<tr><td colspan="5">No active accounts.</td></tr>';
       } catch (error) {
         $('error').textContent = error.message;
       }

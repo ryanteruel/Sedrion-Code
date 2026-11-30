@@ -6,31 +6,73 @@ body{margin:0;min-height:100vh;color:var(--ink);background:var(--paper) repeatin
 h1,h2,.brand{font-family:Archivo,sans-serif;font-weight:800;letter-spacing:-.01em}
 h1{font-size:clamp(1.8rem,5vw,2.6rem);margin:0 0 .3rem;line-height:1.05}
 h2{font-size:1.1rem;margin:0 0 .7rem}
-.top{display:flex;justify-content:space-between;align-items:center;padding:.8rem clamp(1rem,4vw,2rem);border-bottom:2px solid var(--ink)}
-.brand{display:flex;align-items:center;gap:.5rem;font-size:1.25rem;color:inherit;text-decoration:none}
+
+/* ── Sticky dark header ── */
+.top{display:flex;justify-content:space-between;align-items:center;padding:.8rem clamp(1rem,4vw,2rem);background:var(--ink);color:#fff;position:sticky;top:0;z-index:40;box-shadow:0 2px 8px rgba(0,0,0,.18)}
+.brand{display:flex;align-items:center;gap:.5rem;font-size:1.25rem;color:#fff;text-decoration:none}
 .brand i{width:14px;height:20px;background:var(--water);border-radius:50%/65% 65% 35% 35%}
-.who{display:flex;align-items:center;gap:.8rem;font-size:.9rem;color:var(--mute)}
-.who a{display:inline-flex;align-items:center;min-height:44px;padding:.2rem;color:inherit}
+.who{display:flex;align-items:center;gap:.8rem;font-size:.9rem;color:rgba(255,255,255,.75)}
+.who a{display:inline-flex;align-items:center;min-height:44px;padding:.2rem;color:rgba(255,255,255,.85);text-decoration:none;transition:color .2s}
+.who a:hover{color:#fff}
+.top .btn.alt{color:#fff;border-color:rgba(255,255,255,.45)}
+.top .btn.alt:hover{background:rgba(255,255,255,.15);color:#fff;border-color:#fff}
+
 .wrap{max-width:1000px;margin:0 auto;padding:clamp(1rem,4vw,2rem)}
-.panel{background:#fbfcfb;border:1px solid var(--ink);padding:1.1rem 1.3rem;margin-bottom:1.2rem}
-.btn{font:600 .9rem 'Public Sans',sans-serif;background:var(--ink);color:#fff;border:0;padding:.65rem 1.1rem;cursor:pointer;border-radius:3px;min-height:44px}
+
+/* ── Panels with rounded corners, shadow, fade-in ── */
+.panel{background:#fbfcfb;border:1px solid var(--line);border-radius:8px;padding:1.1rem 1.3rem;margin-bottom:1.2rem;box-shadow:0 1px 4px rgba(18,38,58,.08);animation:fadeUp .4s ease both}
+
+/* ── Buttons ── */
+.btn{font:600 .9rem 'Public Sans',sans-serif;background:var(--ink);color:#fff;border:0;padding:.65rem 1.1rem;cursor:pointer;border-radius:6px;min-height:44px;transition:background .2s,transform .15s,box-shadow .2s}
 button{min-height:44px}
-.btn:hover{background:var(--water)}
-.btn.alt{background:transparent;color:var(--ink);border:1px solid var(--ink)}
-.btn.alt:hover{background:var(--ink);color:#fff}
+.btn:hover{background:var(--water);transform:translateY(-1px);box-shadow:0 3px 8px rgba(31,111,159,.25)}
+.btn:active{transform:translateY(0)}
+.btn.alt{background:transparent;color:var(--ink);border:1px solid var(--ink);border-radius:6px}
+.btn.alt:hover{background:var(--ink);color:#fff;transform:translateY(-1px);box-shadow:0 3px 8px rgba(18,38,58,.2)}
 .btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--water);outline-offset:2px}
+
 .mute{color:var(--mute);font-size:.9rem}
+
+/* ── Info icon ── */
 .info{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:1px solid currentColor;border-radius:50%;font-size:.875rem;font-weight:800;cursor:help;vertical-align:middle;flex:0 0 44px}
 .info:focus-visible{outline:3px solid var(--water);outline-offset:2px}
+
+/* ── Inputs with focus glow ── */
 label{font-size:.875rem;font-weight:600}
 input,select{min-height:44px}
-input{width:100%;padding:.7rem .8rem;margin:.3rem 0 .8rem;border:1px solid var(--ink);background:#fff;font:inherit;border-radius:3px}
+input{width:100%;padding:.7rem .8rem;margin:.3rem 0 .8rem;border:1px solid var(--line);background:#fff;font:inherit;border-radius:6px;transition:border-color .2s,box-shadow .2s}
+input:focus{border-color:var(--water);box-shadow:0 0 0 3px rgba(31,111,159,.12);outline:none}
 textarea{font:inherit}
+
 .leaflet-control-zoom a{width:44px!important;height:44px!important;line-height:44px!important}
+
+/* ── Status colours ── */
 .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
-.bar{height:10px;background:#dfe7e8;border:1px solid var(--ink)}
+
+/* ── Progress bars ── */
+.bar{height:10px;background:#dfe7e8;border:1px solid var(--line);border-radius:5px;overflow:hidden}
 .bar i{display:block;height:100%;width:0;background:var(--c,var(--water));transition:width .8s}
-.bg{display:none;position:fixed;inset:0;background:rgba(18,38,58,.55);place-items:center;z-index:50;padding:1rem}.bg.on{display:grid}
-.modal{width:min(360px,100%)}
-.toast{position:fixed;bottom:1.2rem;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:.7rem 1.1rem;border-radius:3px;opacity:0;transition:.25s;pointer-events:none;z-index:60}.toast.on{opacity:1}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* ── Modals ── */
+.bg{display:none;position:fixed;inset:0;background:rgba(18,38,58,.55);backdrop-filter:blur(3px);place-items:center;z-index:50;padding:1rem}.bg.on{display:grid}
+.modal{width:min(360px,100%);border-radius:8px}
+
+/* ── Toast notification ── */
+.toast{position:fixed;bottom:1.2rem;left:50%;transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;padding:.7rem 1.1rem;border-radius:6px;opacity:0;transition:opacity .25s,transform .25s;pointer-events:none;z-index:60;box-shadow:0 4px 12px rgba(18,38,58,.2)}.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+
+/* ── Metric cards ── */
+.metric{animation:fadeUp .4s ease both}
+
+/* ── Fade-up keyframes ── */
+@keyframes fadeUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+
+/* ── Stagger animation for table rows ── */
+tbody tr{animation:fadeUp .3s ease both}
+tbody tr:nth-child(1){animation-delay:.05s}
+tbody tr:nth-child(2){animation-delay:.1s}
+tbody tr:nth-child(3){animation-delay:.15s}
+tbody tr:nth-child(4){animation-delay:.2s}
+tbody tr:nth-child(5){animation-delay:.25s}
+
+/* ── Respect reduced motion ── */
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
