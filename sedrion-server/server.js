@@ -395,6 +395,9 @@ async function start() {
     try {
       const updated = await db.activateUser(req.params.userId);
       if (!updated) return res.status(404).json({ error: 'Account not found.' });
+      if (updated.role === 'cleaner') {
+        db.syncCleanerForUser(updated).catch(syncErr => console.error('[CLEANER SYNC ERROR]', syncErr.message));
+      }
       const recipientEmail = updated.email || (updated.username && updated.username.includes('@') ? updated.username : null);
       if (recipientEmail) {
         const firstName = (updated.full_name || 'Volunteer').split(' ')[0];
@@ -457,7 +460,7 @@ async function start() {
     const name = String(req.body.name || '').trim();
     const phone = String(req.body.phone || '').trim();
     const email = String(req.body.email || '').trim().toLowerCase() || null;
-    if (!name || !phone) return res.status(400).json({ error: 'Name and phone are required.' });
+    if (!name || (!phone && !email)) return res.status(400).json({ error: 'Name and at least a phone number or email are required.' });
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ error: 'Enter a valid email address.' });
     }
@@ -473,7 +476,7 @@ async function start() {
     const name = String(req.body.name || '').trim();
     const phone = String(req.body.phone || '').trim();
     const email = String(req.body.email || '').trim().toLowerCase() || null;
-    if (!name || !phone) return res.status(400).json({ error: 'Name and phone are required.' });
+    if (!name || (!phone && !email)) return res.status(400).json({ error: 'Name and at least a phone number or email are required.' });
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ error: 'Enter a valid email address.' });
     }
@@ -864,6 +867,14 @@ async function start() {
         cleanerId,
         assignedBy: req.session.user.username,
       });
+      const matchedUser = await db.findUserForCleaner(cleaner);
+      if (matchedUser) {
+        await db.createAssignment({
+          siteId: site.site_id,
+          assignedTo: matchedUser.user_id,
+          assignedBy: req.session.user.user_id,
+        });
+      }
       const latest = await db.getLatestReadingForSite(site.site_id);
       const settings = await db.getDashboardSettings();
       const silentHours = Number(settings.silent_hours ?? 24);
@@ -886,7 +897,7 @@ async function start() {
             mapsLink: locationLink,
           });
           delivery = 'email';
-        } else if (sms.isConfigured()) {
+        } else if (cleaner.phone && sms.isConfigured()) {
           await sms.sendSms(
             cleaner.phone,
             `Sedrion: ${site.name} assigned to you. Status: ${urgency}. Map: ${locationLink}`

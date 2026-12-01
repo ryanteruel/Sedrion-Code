@@ -81,10 +81,46 @@ async function activateUser(userId) {
   const result = await pool.query(
     `UPDATE users SET is_active = TRUE, activation_code = NULL
      WHERE user_id = $1
-     RETURNING user_id, username, email, role, full_name, ntfy_topic, is_active`,
+     RETURNING user_id, username, email, role, full_name, contact_number, ntfy_topic, is_active`,
     [userId]
   );
   return result.rows[0];
+}
+
+async function syncCleanerForUser(user) {
+  if (!user || user.role !== 'cleaner') return null;
+  const email = user.email || (user.username && user.username.includes('@') ? user.username : null);
+  const name = (user.full_name || user.username || '').trim();
+  if (!name) return null;
+  const existing = await pool.query(
+    `SELECT * FROM cleaners
+     WHERE ($1::text IS NOT NULL AND LOWER(email) = LOWER($1))
+        OR LOWER(name) = LOWER($2)
+     LIMIT 1`,
+    [email, name]
+  );
+  if (existing.rows[0]) return existing.rows[0];
+  return createCleaner({
+    name,
+    phone: user.contact_number || '',
+    email,
+  });
+}
+
+async function findUserForCleaner(cleaner) {
+  if (!cleaner) return null;
+  const result = await pool.query(
+    `SELECT * FROM users
+     WHERE is_active = TRUE
+       AND (
+         ($1::text IS NOT NULL AND (LOWER(email) = LOWER($1) OR LOWER(username) = LOWER($1)))
+         OR LOWER(full_name) = LOWER($2)
+         OR LOWER(username) = LOWER($2)
+       )
+     LIMIT 1`,
+    [cleaner.email || null, cleaner.name || '']
+  );
+  return result.rows[0] || null;
 }
 
 async function setActivationCode(userId, code) {
@@ -603,7 +639,7 @@ async function completeAssignment(assignmentId) {
 
 module.exports = {
   query, activateUser, setActivationCode, updateUserPassword, deleteUser,
-  updateUserRole, getAllUsers, getNtfyTopics, getUserByUsername, getUserByEmail, createUser,
+  updateUserRole, getAllUsers, getNtfyTopics, getUserByUsername, getUserByEmail, createUser, syncCleanerForUser, findUserForCleaner,
   createSite, getAllSites, getSiteById, updateSite, updateSiteHeading, deleteSite, updateSiteImage,
   createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite, tareNode,
   setNodeMode, updateNodeTelemetry,

@@ -31,10 +31,15 @@
     <section class="panel">
       <h2 id="form-title">Add cleaner</h2>
       <form onsubmit="saveCleaner(event)">
+        <label style="display:block;margin-bottom:.8rem">Fill from registered account (optional)
+          <select id="account-picker" style="width:100%;margin-top:.3rem" onchange="fillFromAccount(this.value)">
+            <option value="">— Select an account to auto-fill Name &amp; Email —</option>
+          </select>
+        </label>
         <div class="form-grid">
           <label>Name<input id="name" required maxlength="160" autocomplete="name"></label>
-          <label>Phone<input id="phone" type="tel" required maxlength="40" autocomplete="tel"></label>
-          <label>Email (optional)<input id="email" type="email" maxlength="254" autocomplete="email"></label>
+          <label>Phone (optional)<input id="phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+639..."></label>
+          <label>Email<input id="email" type="email" maxlength="254" autocomplete="email" placeholder="cleaner@gmail.com"></label>
         </div>
         <div class="actions">
           <button class="btn" type="submit" id="save-button">Add contact</button>
@@ -53,12 +58,37 @@
   <div class="toast" id="toast"></div>
   <script src="/app.js"></script>
   <script>
-    let cleaners = [], editingId = null;
+    let cleaners = [], accounts = [], editingId = null;
+
+    async function loadAccountsPicker() {
+      try {
+        const users = await j('/api/users');
+        accounts = users.filter(u => u.is_active !== false);
+        const picker = $('account-picker');
+        picker.innerHTML = '<option value="">— Select an account to auto-fill Name &amp; Email —</option>' +
+          accounts.map(u => {
+            const email = u.email || (u.username && u.username.includes('@') ? u.username : '');
+            const label = `${u.full_name || u.username} (${u.role})${email ? ` · ${email}` : ''}`;
+            return `<option value="${u.user_id}">${esc(label)}</option>`;
+          }).join('');
+      } catch {
+        // Non-blocking if accounts fail to load
+      }
+    }
+
+    function fillFromAccount(userId) {
+      const u = accounts.find(a => String(a.user_id) === String(userId));
+      if (!u) return;
+      $('name').value = u.full_name || u.username || '';
+      $('phone').value = u.contact_number || '';
+      $('email').value = u.email || (u.username && u.username.includes('@') ? u.username : '');
+    }
+
     async function loadCleaners() {
       try {
         cleaners = await j('/api/cleaners');
         $('cleaner-rows').innerHTML = cleaners.map(cleaner => `<tr>
-          <td>${esc(cleaner.name)}</td><td>${esc(cleaner.phone)}</td><td>${esc(cleaner.email || '—')}</td>
+          <td>${esc(cleaner.name)}</td><td>${esc(cleaner.phone || '—')}</td><td>${esc(cleaner.email || '—')}</td>
           <td><div class="actions">
             <button class="btn alt" type="button" onclick="editCleaner(${cleaner.cleaner_id})">Edit</button>
             <button class="btn alt" type="button" onclick="removeCleaner(${cleaner.cleaner_id})">Delete</button>
@@ -125,7 +155,7 @@
     (async () => {
       const user = await who();
       if (user.role !== 'admin') return location.replace('/dashboard.html');
-      await loadCleaners();
+      await Promise.all([loadCleaners(), loadAccountsPicker()]);
     })();
   </script>
 </body>
