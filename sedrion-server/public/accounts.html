@@ -75,8 +75,8 @@
             <td>${esc(user.email || (user.username && user.username.includes('@') ? user.username : '—'))}</td>
             <td>
               <select class="role-select" aria-label="Role for ${esc(user.username)}" ${isSelf ? 'disabled' : ''} onchange="changeRole(${user.user_id}, this.value)">
-                <option value="cleaner" ${user.role === 'cleaner' ? 'selected' : ''}>cleaner</option>
-                <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>admin</option>
+                <option value="cleaner" ${user.role === 'cleaner' ? 'selected' : ''}>Employee (Cleaner)</option>
+                <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>Admin</option>
               </select>
             </td>
             <td><div class="actions">

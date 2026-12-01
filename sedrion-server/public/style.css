@@ -53,8 +53,9 @@ button{min-height:44px}
 .mute{color:var(--mute);font-size:.9rem}
 
 /* ── Info icon ── */
-.info{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:1px solid currentColor;border-radius:50%;font-size:.875rem;font-weight:800;cursor:help;vertical-align:middle;flex:0 0 44px}
-.info:focus-visible{outline:3px solid var(--water);outline-offset:2px}
+.info{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;font-size:.95rem;font-weight:700;color:var(--mute);cursor:help;vertical-align:middle;flex:0 0 22px;line-height:1;transition:color .18s}
+.info:hover{color:var(--water)}
+.info:focus-visible{outline:3px solid var(--water);outline-offset:2px;border-radius:50%}
 
 /* ── Inputs with focus glow ── */
 label{font-size:.875rem;font-weight:600}

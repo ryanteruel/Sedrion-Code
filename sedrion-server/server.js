@@ -192,10 +192,11 @@ async function start() {
   }
 
   app.post('/api/register', async (req, res) => {
-    const { first_name, last_name, username, email, password } = req.body;
+    const { first_name, last_name, username, email, password, role } = req.body;
     if (!first_name || !last_name || !username || !email || !password) {
       return res.status(400).json({ error: 'All fields are required.' });
     }
+    const cleanRole = role === 'admin' ? 'admin' : 'cleaner';
     const cleanUsername = String(username).trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(cleanUsername)) {
       return res.status(400).json({
@@ -238,7 +239,7 @@ async function start() {
       const randomHex = crypto.randomBytes(3).toString('hex');
       const finalNtfyTopic = `sedrion-muntinlupa-${nameSlug}-${randomHex}`;
 
-      const user = await auth.registerUser(cleanUsername, password, 'cleaner', {
+      const user = await auth.registerUser(cleanUsername, password, cleanRole, {
         email: cleanEmail,
         fullName,
         deploymentArea: 'Unassigned',
@@ -309,10 +310,11 @@ async function start() {
         expiresAt: Date.now() + 10 * 60 * 1000, // 10 minutes
       });
 
-      const firstName = (user.full_name || 'Volunteer').split(' ')[0];
+      const firstName = (user.full_name || 'Employee').split(' ')[0];
       await mailer.sendForgotPasswordEmail({
-        to: cleanEmail,
+        to: user.email || cleanEmail,
         firstName,
+        username: user.username,
         code,
       });
 

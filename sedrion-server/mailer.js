@@ -114,16 +114,18 @@ async function sendActivationEmail({ to, firstName, code }) {
   });
 }
 
-// 3. Forgot Password Email (6-Digit Sign-In Code)
-async function sendForgotPasswordEmail({ to, firstName, code }) {
+// 3. Forgot Password / Username Email (6-Digit Sign-In Code)
+async function sendForgotPasswordEmail({ to, firstName, username, code }) {
   await sendMail({
     to,
     subject: `${code} is your Sedrion Sign-In Code`,
-    fallbackLog: `Forgot Password Code for ${to}: ${code}`,
+    fallbackLog: `Recovery Code for ${to} (username: ${username || to}): ${code}`,
     html: `
       <div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;padding:20px;border:1px solid #e2e8f0;border-radius:10px;">
         <h2 style="margin:0 0 10px;color:#0f172a;">Sedrion Account Recovery</h2>
-        <p style="color:#334155;">Hi ${firstName || 'Volunteer'}, enter this 6-digit code in the Sedrion recovery window to sign back into your account:</p>
+        <p style="color:#334155;">Hi ${escapeHtml(firstName || 'Employee')},</p>
+        ${username ? `<p style="color:#334155;">Your username is: <strong>${escapeHtml(username)}</strong> (you can also sign in with your email).</p>` : ''}
+        <p style="color:#334155;">Enter this 6-digit code in the Sedrion recovery window to sign back into your account:</p>
         <div style="font-size:32px;font-weight:800;letter-spacing:6px;text-align:center;background:#f1f5f9;padding:16px;border-radius:8px;margin:18px 0;color:#0f172a;">
           ${code}
         </div>

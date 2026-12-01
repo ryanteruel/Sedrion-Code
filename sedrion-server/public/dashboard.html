@@ -201,8 +201,6 @@
         <a href="/settings.html">Settings</a>
         <a href="/reports.html">Reports</a>
       </nav>
-      <button class="btn alt" id="demo-toggle" type="button" aria-pressed="false" onclick="toggleDemoMode()" hidden>Enable demo data</button>
-      <span class="badge chg" id="demo-badge" hidden>Demo</span>
       <span id="who"></span>
       <button class="btn alt" onclick="logout()">Sign out</button>
     </div>
@@ -415,56 +413,6 @@
       return `<span class="badge ${cls}" title="${status.label}">${icon} ${status.label}</span>`;
     }
 
-    let demoMode = localStorage.getItem('sedrion-demo-mode') === 'true';
-
-    function demoDetails() {
-      const now = Date.now();
-      const site = (siteId, name, percent, state) => {
-        const fullMm = 50;
-        const makeTime = hoursAgo => new Date(now - hoursAgo * 3600000).toISOString();
-        const nodeId = `DEMO-${siteId}`;
-        const latest = state === 'awaiting' ? null : {
-          node_id: nodeId,
-          time: makeTime(state === 'unknown' || state === 'offline' ? 72 : 1),
-          tof_mm: Math.round(207 - percent * (207 - fullMm) / 100),
-          battery_mv: 3800,
-          rain: false,
-          rssi: -72,
-        };
-        const node = {
-          node_id: nodeId,
-          mode: state === 'charging' ? 'charging' : 'operational',
-          battery_mv: 3800,
-          last_seen: state === 'awaiting' ? null : makeTime(state === 'unknown' || state === 'offline' ? 72 : 1),
-        };
-        return {
-          demo: true,
-          site: { site_id: siteId, name, lat: 14.413 + siteId * .0002, lon: 121.049 + siteId * .0002, full_mm: fullMm },
-          latest,
-          prediction: { predicted_hours_remaining: percent >= 50 ? 16 : 120 },
-          nodes: [node],
-        };
-      };
-      return [
-        site(1, 'Demo · Normal', 32, 'fresh'),
-        site(2, 'Demo · Getting full', 64, 'fresh'),
-        site(3, 'Demo · Needs clearing', 91, 'fresh'),
-        site(4, 'Demo · Unknown', 60, 'unknown'),
-        site(5, 'Demo · Awaiting first reading', null, 'awaiting'),
-        site(6, 'Demo · Offline', 57, 'offline'),
-        site(7, 'Demo · Charging', 24, 'charging'),
-      ];
-    }
-
-    function toggleDemoMode() {
-      demoMode = !demoMode;
-      localStorage.setItem('sedrion-demo-mode', String(demoMode));
-      $('demo-toggle').setAttribute('aria-pressed', String(demoMode));
-      $('demo-toggle').textContent = demoMode ? 'Turn demo data off' : 'Enable demo data';
-      $('demo-badge').hidden = !demoMode;
-      load();
-    }
-
     function setSiteView(view) {
       const isMap = view === 'map';
       $('list-panel').hidden = isMap;
@@ -549,10 +497,8 @@
     async function load() {
       try {
         if (!window.currentSiteDetails) $('rows').innerHTML = '<p class="mute" style="padding:1.3rem">Loading sites…</p>';
-        const sites = demoMode ? null : await j('/api/sites');
-        const det = demoMode
-          ? demoDetails()
-          : await Promise.all(sites.map(site => j('/api/sites/' + site.site_id)));
+        const sites = await j('/api/sites');
+        const det = await Promise.all(sites.map(site => j('/api/sites/' + site.site_id)));
 
         updatedSiteIds.clear();
         if (window.currentSiteDetails) {
@@ -927,7 +873,6 @@
       if (me.role === 'admin') {
         $('add').hidden = false;
         $('admin-nav').hidden = false;
-        $('demo-toggle').hidden = false;
         try {
           const users = await j('/api/users');
           const pendingCount = users.filter(user => user.is_active === false).length;
@@ -941,14 +886,7 @@
         } catch (error) {
           toast(error.message);
         }
-      } else {
-        demoMode = false;
-        localStorage.setItem('sedrion-demo-mode', 'false');
-        $('demo-toggle').hidden = true;
       }
-      $('demo-toggle').setAttribute('aria-pressed', String(demoMode));
-      $('demo-toggle').textContent = demoMode ? 'Turn demo data off' : 'Enable demo data';
-      $('demo-badge').hidden = !demoMode;
       await load();
       setInterval(() => { if (!document.hidden) load(); }, 15000);
     })();

@@ -18,23 +18,57 @@
       animation: fadeUp .5s ease both;
     }
 
-    /* ── Logo row ── */
+    /* ── Logo row with falling raindrop & splash ── */
     .logo-row {
       display: flex;
       align-items: center;
-      gap: .6rem;
+      gap: .65rem;
       margin-bottom: .2rem;
     }
+    .logo-drop-wrap {
+      position: relative;
+      width: 26px;
+      height: 40px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      overflow: visible;
+    }
     .logo-drop {
-      width: 22px;
-      height: 32px;
+      width: 20px;
+      height: 28px;
       background: var(--water);
       border-radius: 50%/65% 65% 35% 35%;
-      animation: dropPulse 2.5s ease-in-out infinite;
+      transform-origin: center bottom;
+      animation: rainFall 3.2s cubic-bezier(.45, 0, .85, .5) infinite;
     }
-    @keyframes dropPulse {
-      0%,100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.08); opacity: .85; }
+    .logo-drop-wrap::after {
+      content: "";
+      position: absolute;
+      bottom: 0;
+      left: 50%;
+      width: 26px;
+      height: 8px;
+      margin-left: -13px;
+      border: 2px solid var(--water);
+      border-radius: 50%;
+      opacity: 0;
+      transform: scale(.2);
+      animation: rainSplash 3.2s ease-out infinite;
+    }
+    @keyframes rainFall {
+      0%   { transform: translateY(-22px) scaleY(1.15) scaleX(.85); opacity: 0; }
+      14%  { opacity: 1; }
+      42%  { transform: translateY(0) scaleY(1) scaleX(1); opacity: 1; }
+      48%  { transform: translateY(2px) scaleY(.76) scaleX(1.22); opacity: 1; }
+      56%  { transform: translateY(0) scaleY(1.04) scaleX(.96); opacity: 1; }
+      65%, 100% { transform: translateY(0) scaleY(1) scaleX(1); opacity: 1; }
+    }
+    @keyframes rainSplash {
+      0%, 42% { opacity: 0; transform: scale(.2); }
+      48%     { opacity: .85; transform: scale(.55); }
+      72%     { opacity: 0; transform: scale(1.65); }
+      100%    { opacity: 0; transform: scale(1.65); }
     }
     .big {
       font: 800 clamp(3rem, 12vw, 5rem)/.9 Archivo, sans-serif;
@@ -166,7 +200,7 @@
 <body>
   <main class="box">
     <div class="logo-row">
-      <div class="logo-drop"></div>
+      <div class="logo-drop-wrap" aria-hidden="true"><div class="logo-drop"></div></div>
       <p class="big">Sedrion</p>
     </div>
     <p class="mute" style="margin:0 0 1.4rem">Know which drain filter fills next, before it floods.</p>
@@ -180,13 +214,13 @@
       <!-- Sign In Fields -->
       <div id="login-fields">
         <label for="u">Email or Username</label>
-        <input id="u" autocomplete="username" required>
+        <input id="u" autocomplete="username" placeholder="Email or username" required>
 
         <label for="p">Password</label>
         <input id="p" type="password" autocomplete="current-password" required>
 
         <div style="text-align:right;margin:.1rem 0 .6rem;">
-          <a href="#" class="forgot-link" onclick="openForgotModal(); return false;">Forgot password?</a>
+          <a href="#" class="forgot-link" onclick="openForgotModal(); return false;">Forgot username or password?</a>
         </div>
       </div>
 
@@ -203,6 +237,12 @@
           </div>
         </div>
 
+        <label for="reg-role">Account Type</label>
+        <select id="reg-role" style="width:100%;margin:.3rem 0 .8rem">
+          <option value="cleaner">Employee (Field Cleaner)</option>
+          <option value="admin">Administrator</option>
+        </select>
+
         <label for="reg-username">Username</label>
         <input id="reg-username" autocomplete="username" placeholder="juan.delacruz">
         <p id="username-hint" class="field-hint">3–40 characters: letters, numbers, dots, hyphens, underscores.</p>
@@ -218,7 +258,7 @@
 
         <label class="check-row" for="agree">
           <input id="agree" type="checkbox">
-          <span>I agree to the Sedrion Volunteer Terms &amp; Data Privacy Policy.</span>
+          <span>I agree to the Sedrion Employee &amp; Volunteer Terms &amp; Data Privacy Policy.</span>
         </label>
       </div>
 
@@ -227,28 +267,28 @@
     </form>
   </main>
 
-  <!-- Pop-Up Window: Forgot Password -->
+  <!-- Pop-Up Window: Forgot Username or Password -->
   <div id="forgot-modal" class="modal-backdrop" hidden>
     <div class="panel modal-card">
       <div class="modal-head">
-        <h3>Forgot Password</h3>
+        <h3>Account Recovery</h3>
         <button type="button" class="close-x" onclick="closeForgotModal()" aria-label="Close">&times;</button>
       </div>
 
       <!-- Step 1: Prompt for Email -->
       <form id="fp-step1" onsubmit="sendForgotCode(event)">
         <p class="mute" style="margin:0 0 .8rem;font-size:.9rem;">
-          Enter your registered email address and we'll send you a 6-digit code to sign in.
+          Forgot your username or password? Enter your registered email address — you can also sign in using your email directly, and we'll send your username plus a 6-digit sign-in code.
         </p>
         <label for="fp-email">Email</label>
         <input id="fp-email" type="email" required placeholder="juan@example.com">
-        <button class="btn sub-btn" id="fp-send-btn">Send 6-Digit Code</button>
+        <button class="btn sub-btn" id="fp-send-btn">Send Username &amp; 6-Digit Code</button>
       </form>
 
       <!-- Step 2: Enter 6-Digit Code -> Logs In -->
       <form id="fp-step2" hidden onsubmit="verifyForgotCode(event)">
         <p class="mute" style="margin:0 0 .8rem;font-size:.9rem;">
-          We sent a 6-digit code to <strong id="fp-sent-to"></strong>. Enter it below to log in.
+          We sent your username and a 6-digit code to <strong id="fp-sent-to"></strong>. Enter the code below to log in.
         </p>
         <label for="fp-code">6-Digit Code</label>
         <input id="fp-code" class="code-input" inputmode="numeric" maxlength="6" required placeholder="000000">
@@ -358,6 +398,7 @@
             body: JSON.stringify({
               first_name: $('fn').value.trim(),
               last_name: $('ln').value.trim(),
+              role: $('reg-role').value,
               username,
               email,
               password: p1
@@ -430,7 +471,7 @@
         fpErr.textContent = x.message;
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Send 6-Digit Code';
+        btn.textContent = 'Send Username & 6-Digit Code';
       }
     }
 
