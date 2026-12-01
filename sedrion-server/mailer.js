@@ -116,7 +116,7 @@ async function sendActivationEmail({ to, firstName, code }) {
 
 // 3. Forgot Password / Username Email (6-Digit Sign-In Code)
 async function sendForgotPasswordEmail({ to, firstName, username, code }) {
-  await sendMail({
+  return sendMail({
     to,
     subject: `${code} is your Sedrion Sign-In Code`,
     fallbackLog: `Recovery Code for ${to} (username: ${username || to}): ${code}`,

@@ -301,6 +301,12 @@ async function start() {
         return res.status(403).json({ error: 'Your account is waiting for admin approval.' });
       }
 
+      if (!mailer.isConfigured()) {
+        return res.status(503).json({
+          error: 'Email delivery is not configured on the server yet. An admin must add SMTP_USER and SMTP_PASS in Render Environment.',
+        });
+      }
+
       const code = generateSixDigitCode();
       resetCodes.set(cleanEmail, {
         userId: user.user_id,
