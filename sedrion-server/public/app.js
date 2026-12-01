@@ -1,5 +1,27 @@
 const $ = id => document.getElementById(id);
 window.sedrionSilentHours = 24;
+window.sedrionThresholds = {
+  fill_threshold: 80,
+  warn_threshold: 50,
+  empty_mm: 207,
+  silent_hours: 24,
+};
+
+async function loadThresholds() {
+  try {
+    const t = await j('/api/thresholds');
+    window.sedrionThresholds = {
+      fill_threshold: Number(t.fill_threshold ?? 80),
+      warn_threshold: Number(t.warn_threshold ?? 50),
+      empty_mm: Number(t.empty_mm ?? 207),
+      silent_hours: Number(t.silent_hours ?? 24),
+    };
+    window.sedrionSilentHours = window.sedrionThresholds.silent_hours;
+    return window.sedrionThresholds;
+  } catch {
+    return window.sedrionThresholds;
+  }
+}
 const esc = s => String(s).replace(/[&<>"']/g, c => ({
   '&': '&amp;',
   '<': '&lt;',
@@ -53,17 +75,23 @@ async function j(u, body, method) {
 }
 
 const pct = (t, s) => {
-  const e = 207, f = s.full_mm ?? 50;
+  const e = Number(s?.empty_mm ?? window.sedrionThresholds?.empty_mm ?? 207);
+  const f = Number(s?.full_mm ?? 50);
+  if (e <= f) return 0;
   return Math.max(0, Math.min(100, (e - t) / (e - f) * 100));
 };
 
-const tone = p => p == null
-  ? { k: '', w: 'No reading', c: '#8a9aa8' }
-  : p >= 80
-    ? { k: 'bad', w: 'Needs clearing', c: 'var(--bad)' }
-    : p >= 50
-      ? { k: 'warn', w: 'Getting full', c: 'var(--warn)' }
-      : { k: 'ok', w: 'Normal', c: 'var(--ok)' };
+const tone = p => {
+  const fill = Number(window.sedrionThresholds?.fill_threshold ?? 80);
+  const warn = Number(window.sedrionThresholds?.warn_threshold ?? 50);
+  return p == null
+    ? { k: '', w: 'No reading', c: '#8a9aa8' }
+    : p >= fill
+      ? { k: 'bad', w: 'Needs clearing', c: 'var(--bad)' }
+      : p >= warn
+        ? { k: 'warn', w: 'Getting full', c: 'var(--warn)' }
+        : { k: 'ok', w: 'Normal', c: 'var(--ok)' };
+};
 
 const left = h => h == null
   ? 'Needs more readings to predict'

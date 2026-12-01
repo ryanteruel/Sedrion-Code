@@ -28,10 +28,16 @@
     <p class="mute">Configure when Sedrion alerts you and where notifications are sent.</p>
     <p id="error" class="bad" role="alert"></p>
     <form class="panel" onsubmit="saveSettings(event)">
-      <h2>Alert thresholds</h2>
+      <h2>Alert thresholds &amp; sensor calibration</h2>
       <div class="settings-grid">
+        <label>Getting full threshold (%)
+          <input id="warn-threshold" type="number" min="10" max="95" step="1" required>
+        </label>
         <label>Fullness alert threshold (%)
           <input id="fill-threshold" type="number" min="50" max="100" step="1" required>
+        </label>
+        <label>Empty drain distance (mm)
+          <input id="empty-mm" type="number" min="100" max="2000" step="1" required>
         </label>
         <label>Sensor silent for (hours)
           <input id="silent-hours" type="number" min="1" max="720" step="1" required>
@@ -64,7 +70,9 @@
   <script src="/app.js"></script>
   <script>
     function showSettings(data) {
+      $('warn-threshold').value = data.warn_threshold ?? 50;
       $('fill-threshold').value = data.fill_threshold;
+      $('empty-mm').value = data.empty_mm ?? 207;
       $('silent-hours').value = data.silent_hours;
       $('low-battery').value = data.low_battery_mv;
       $('admin-email').value = data.admin_email || '';
@@ -92,7 +100,9 @@
       $('error').textContent = '';
       try {
         const result = await j('/api/settings', {
+          warn_threshold: Number($('warn-threshold').value),
           fill_threshold: Number($('fill-threshold').value),
+          empty_mm: Number($('empty-mm').value),
           silent_hours: Number($('silent-hours').value),
           low_battery_mv: Number($('low-battery').value),
           email_alerts_enabled: $('email-enabled').checked,

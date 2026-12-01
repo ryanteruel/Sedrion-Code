@@ -131,6 +131,20 @@ async function getSiteById(siteId) {
   return result.rows[0];
 }
 
+async function updateSite(siteId, { name, lat, lon, fullMm }) {
+  const result = await pool.query(
+    `UPDATE sites
+     SET name = COALESCE($1, name),
+         lat = COALESCE($2, lat),
+         lon = COALESCE($3, lon),
+         full_mm = COALESCE($4, full_mm)
+     WHERE site_id = $5
+     RETURNING *`,
+    [name ?? null, lat ?? null, lon ?? null, fullMm ?? null, siteId]
+  );
+  return result.rows[0];
+}
+
 async function updateSiteHeading(siteId, heading) {
   const result = await pool.query(
     `UPDATE sites SET heading = $1 WHERE site_id = $2 RETURNING *`,
@@ -377,6 +391,25 @@ async function getLastClearForSite(siteId) {
   return result.rows[0];
 }
 
+async function getSiteClearHistory(siteId, limit = 50) {
+  const result = await pool.query(
+    `WITH ordered AS (
+       SELECT m.verification_id, m.site_id, m.cleared_at, m.operator, m.note, m.photo_url,
+              m.tof_mm_before, m.verification_status,
+              LEAD(m.cleared_at) OVER (ORDER BY m.cleared_at ASC) AS next_cleared_at
+       FROM maintenance_events m
+       WHERE m.site_id = $1
+     )
+     SELECT *,
+            EXTRACT(EPOCH FROM (next_cleared_at - cleared_at)) / 3600.0 AS hours_until_next_clear
+     FROM ordered
+     ORDER BY cleared_at DESC
+     LIMIT $2`,
+    [siteId, limit]
+  );
+  return result.rows;
+}
+
 async function getSiteActivity(siteId, limit = 100) {
   const result = await pool.query(
     `SELECT * FROM site_activity
@@ -571,11 +604,11 @@ async function completeAssignment(assignmentId) {
 module.exports = {
   query, activateUser, setActivationCode, updateUserPassword, deleteUser,
   updateUserRole, getAllUsers, getNtfyTopics, getUserByUsername, getUserByEmail, createUser,
-  createSite, getAllSites, getSiteById, updateSiteHeading, deleteSite, updateSiteImage,
+  createSite, getAllSites, getSiteById, updateSite, updateSiteHeading, deleteSite, updateSiteImage,
   createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite, tareNode,
   setNodeMode, updateNodeTelemetry,
   insertReading, getLatestReadingForSite, getReadingHistoryForSite, deleteTestReadingsForSite,
-  insertClearEvent, getLastClearForSite, getSiteActivity, addSiteNote,
+  insertClearEvent, getLastClearForSite, getSiteClearHistory, getSiteActivity, addSiteNote,
   getLatestPredictionForSite,
   createAssignment, getPendingAssignmentsForUser, completeAssignment,
   listCleaners, getCleanerById, createCleaner, updateCleaner, deleteCleaner, assignCleaner,

@@ -1,5 +1,24 @@
 @import url('https://fonts.googleapis.com/css2?family=Archivo:wght@500;800&family=Public+Sans:wght@400;600&display=swap');
-:root{--paper:#eef2f1;--ink:#12263a;--water:#1f6f9f;--ok:#236244;--warn:#765000;--bad:#ad321f;--line:#c5d1d3;--mute:#53677a}
+:root{
+  --paper:#eef2f1;
+  --ink:#12263a;
+  --water:#1f6f9f;
+  --ok:#236244;
+  --warn:#765000;
+  --bad:#ad321f;
+  --line:#c5d1d3;
+  --mute:#53677a;
+  --surface:#fbfcfb;
+  --surface-hover:#e6f0f5;
+  --row-hover:#e8f1f5;
+  --card-bg:#ffffff;
+  --pill-bg:#f1f5f7;
+  --bar-bg:#dfe7e8;
+  --banner-bad-bg:#fff3f0;
+  --banner-bad-ink:#72251b;
+  --banner-info-bg:#edf5f6;
+  --warn-bg:#fff7e6;
+}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;min-height:100vh;color:var(--ink);background:var(--paper) repeating-radial-gradient(circle at 85% 5%,transparent 0 26px,rgba(18,38,58,.05) 26px 27px);font:16px/1.5 'Public Sans',sans-serif;font-variant-numeric:tabular-nums}
@@ -20,10 +39,10 @@ h2{font-size:1.1rem;margin:0 0 .7rem}
 .wrap{max-width:1000px;margin:0 auto;padding:clamp(1rem,4vw,2rem)}
 
 /* ── Panels with rounded corners, shadow, fade-in ── */
-.panel{background:#fbfcfb;border:1px solid var(--line);border-radius:8px;padding:1.1rem 1.3rem;margin-bottom:1.2rem;box-shadow:0 1px 4px rgba(18,38,58,.08);animation:fadeUp .4s ease both}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:1.1rem 1.3rem;margin-bottom:1.2rem;box-shadow:0 1px 4px rgba(18,38,58,.08);animation:fadeUp .4s ease both}
 
 /* ── Buttons ── */
-.btn{font:600 .9rem 'Public Sans',sans-serif;background:var(--ink);color:#fff;border:0;padding:.65rem 1.1rem;cursor:pointer;border-radius:6px;min-height:44px;transition:background .2s,transform .15s,box-shadow .2s}
+.btn{font:600 .9rem 'Public Sans',sans-serif;background:var(--ink);color:#fff;border:0;padding:.65rem 1.1rem;cursor:pointer;border-radius:6px;min-height:44px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:.35rem;transition:background .2s,transform .15s,box-shadow .2s}
 button{min-height:44px}
 .btn:hover{background:var(--water);transform:translateY(-1px);box-shadow:0 3px 8px rgba(31,111,159,.25)}
 .btn:active{transform:translateY(0)}
@@ -40,18 +59,32 @@ button{min-height:44px}
 /* ── Inputs with focus glow ── */
 label{font-size:.875rem;font-weight:600}
 input,select{min-height:44px}
-input{width:100%;padding:.7rem .8rem;margin:.3rem 0 .8rem;border:1px solid var(--line);background:#fff;font:inherit;border-radius:6px;transition:border-color .2s,box-shadow .2s}
+input{width:100%;padding:.7rem .8rem;margin:.3rem 0 .8rem;border:1px solid var(--line);background:var(--card-bg);color:var(--ink);font:inherit;border-radius:6px;transition:border-color .2s,box-shadow .2s}
 input:focus{border-color:var(--water);box-shadow:0 0 0 3px rgba(31,111,159,.12);outline:none}
-textarea{font:inherit}
+select{padding:.55rem .7rem;border:1px solid var(--line);background:var(--card-bg);color:var(--ink);font:inherit;border-radius:6px}
+textarea{font:inherit;background:var(--card-bg);color:var(--ink);border-radius:6px}
 
 .leaflet-control-zoom a{width:44px!important;height:44px!important;line-height:44px!important}
 
 /* ── Status colours ── */
 .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
 
-/* ── Progress bars ── */
-.bar{height:10px;background:#dfe7e8;border:1px solid var(--line);border-radius:5px;overflow:hidden}
-.bar i{display:block;height:100%;width:0;background:var(--c,var(--water));transition:width .8s}
+/* ── Progress bars with water-level fill & wave ── */
+.bar{position:relative;height:12px;background:var(--bar-bg);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.bar i{position:relative;display:block;height:100%;width:var(--p,0%);background:var(--c,var(--water));transform-origin:left center;animation:barGrow .75s cubic-bezier(.2,.8,.2,1) both;overflow:hidden}
+.bar i::after{content:"";position:absolute;top:0;left:-100%;width:200%;height:3px;background:linear-gradient(90deg,transparent 0%,rgba(255,255,255,.45) 25%,transparent 50%,rgba(255,255,255,.45) 75%,transparent 100%);opacity:.75;animation:waterWave 3.2s linear infinite}
+.bar-mark{position:absolute;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 0 1px rgba(18,38,58,.55);z-index:2;pointer-events:none}
+
+/* ── Status dots (urgent pulse vs offline dim blink) ── */
+.status-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:currentColor;vertical-align:middle;margin-right:.25rem}
+.status-dot.urgent{animation:urgentPulse 1.6s ease-in-out infinite}
+.status-dot.offline{animation:offlineBlink 2.6s ease-in-out infinite}
+
+/* ── Raindrop indicator ── */
+.rain-drop{display:inline-block;width:8px;height:11px;background:var(--water);border-radius:50%/65% 65% 35% 35%;margin-right:.35rem;vertical-align:middle;animation:rainBob 1.3s ease-in-out infinite}
+
+/* ── Live update cue ── */
+.live-flash{animation:livePulse .9s ease}
 
 /* ── Modals ── */
 .bg{display:none;position:fixed;inset:0;background:rgba(18,38,58,.55);backdrop-filter:blur(3px);place-items:center;z-index:50;padding:1rem}.bg.on{display:grid}
@@ -63,17 +96,26 @@ textarea{font:inherit}
 /* ── Metric cards ── */
 .metric{animation:fadeUp .4s ease both}
 
-/* ── Fade-up keyframes ── */
+/* ── Keyframes (transform & opacity only) ── */
 @keyframes fadeUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+@keyframes barGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes waterWave{0%{transform:translateX(0)}100%{transform:translateX(50%)}}
+@keyframes urgentPulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.35);opacity:.55}}
+@keyframes offlineBlink{0%,100%{opacity:.9}50%{opacity:.22}}
+@keyframes rainBob{0%,100%{transform:translateY(-2px);opacity:.95}50%{transform:translateY(2px);opacity:.55}}
+@keyframes livePulse{0%{opacity:.45;transform:scale(.99)}50%{opacity:1;transform:scale(1.01)}100%{opacity:1;transform:scale(1)}}
 
 /* ── Stagger animation & hover highlight for table rows ── */
 tbody tr{animation:fadeUp .3s ease both;transition:background .18s ease}
-tbody tr:hover{background:#e8f1f5}
+tbody tr:hover{background:var(--row-hover)}
 tbody tr:nth-child(1){animation-delay:.05s}
 tbody tr:nth-child(2){animation-delay:.1s}
 tbody tr:nth-child(3){animation-delay:.15s}
 tbody tr:nth-child(4){animation-delay:.2s}
 tbody tr:nth-child(5){animation-delay:.25s}
 
+/* ── Pause ambient animations when tab is hidden ── */
+body.tab-hidden *,body.tab-hidden *::before,body.tab-hidden *::after{animation-play-state:paused!important}
+
 /* ── Respect reduced motion ── */
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

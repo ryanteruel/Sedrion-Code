@@ -55,11 +55,13 @@ app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 
 const PORT = process.env.PORT || 3000;
 
-function fullnessPercent(reading, site) {
+function fullnessPercent(reading, site, defaultEmptyMm = 207) {
   const distance = Number(reading && reading.tof_mm);
   if (!reading || !Number.isFinite(distance) || distance < 0) return null;
+  const empty = Number(site.empty_mm ?? defaultEmptyMm ?? 207);
   const full = Number(site.full_mm ?? 50);
-  return Math.max(0, Math.min(100, (207 - distance) / (207 - full) * 100));
+  if (empty <= full) return null;
+  return Math.max(0, Math.min(100, (empty - distance) / (empty - full) * 100));
 }
 
 function mapsLink(site) {
@@ -92,6 +94,8 @@ async function evaluateAlerts() {
   const rawSettings = await db.getDashboardSettings();
   const settings = {
     fill_threshold: Number(rawSettings.fill_threshold ?? 80),
+    warn_threshold: Number(rawSettings.warn_threshold ?? 50),
+    empty_mm: Number(rawSettings.empty_mm ?? 207),
     silent_hours: Number(rawSettings.silent_hours ?? 24),
     low_battery_mv: Number(rawSettings.low_battery_mv ?? 3150),
     email_alerts_enabled: rawSettings.email_alerts_enabled === true,
@@ -102,7 +106,7 @@ async function evaluateAlerts() {
   if (!settings.email_alerts_enabled && !settings.sms_alerts_enabled) return;
 
   for (const { site, latest, nodes } of await db.getAlertCandidates()) {
-    const readingPercent = fullnessPercent(latest, site);
+    const readingPercent = fullnessPercent(latest, site, settings.empty_mm);
     const latestIsFresh = latest && Date.now() - new Date(latest.time).getTime() <= settings.silent_hours * 3600000;
     const fillKey = `${site.site_id}:fill`;
     if (latestIsFresh && readingPercent != null && readingPercent >= settings.fill_threshold) {
@@ -486,11 +490,28 @@ async function start() {
     }
   });
 
+  app.get('/api/thresholds', auth.requireLogin, async (req, res) => {
+    try {
+      const settings = await db.getDashboardSettings();
+      res.json({
+        fill_threshold: Number(settings.fill_threshold ?? 80),
+        warn_threshold: Number(settings.warn_threshold ?? 50),
+        empty_mm: Number(settings.empty_mm ?? 207),
+        silent_hours: Number(settings.silent_hours ?? 24),
+      });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to load thresholds.' });
+    }
+  });
+
   app.get('/api/settings', auth.requireAdmin, async (req, res) => {
     try {
       const settings = await db.getDashboardSettings();
       res.json({
         fill_threshold: Number(settings.fill_threshold ?? 80),
+        warn_threshold: Number(settings.warn_threshold ?? 50),
+        empty_mm: Number(settings.empty_mm ?? 207),
         silent_hours: Number(settings.silent_hours ?? 24),
         low_battery_mv: Number(settings.low_battery_mv ?? 3150),
         email_alerts_enabled: settings.email_alerts_enabled === true,
@@ -508,6 +529,8 @@ async function start() {
 
   app.put('/api/settings', auth.requireAdmin, async (req, res) => {
     const fillThreshold = Number(req.body.fill_threshold);
+    const warnThreshold = req.body.warn_threshold == null ? 50 : Number(req.body.warn_threshold);
+    const emptyMm = req.body.empty_mm == null ? 207 : Number(req.body.empty_mm);
     const silentHours = Number(req.body.silent_hours);
     const lowBatteryMv = Number(req.body.low_battery_mv);
     const email = String(req.body.admin_email || '').trim().toLowerCase();
@@ -516,6 +539,12 @@ async function start() {
     const smsEnabled = req.body.sms_alerts_enabled === true;
     if (!Number.isInteger(fillThreshold) || fillThreshold < 50 || fillThreshold > 100) {
       return res.status(400).json({ error: 'Fullness alert threshold must be between 50 and 100%.' });
+    }
+    if (!Number.isInteger(warnThreshold) || warnThreshold < 10 || warnThreshold >= fillThreshold) {
+      return res.status(400).json({ error: 'Getting full threshold must be between 10% and below the fullness alert threshold.' });
+    }
+    if (!Number.isInteger(emptyMm) || emptyMm < 100 || emptyMm > 2000) {
+      return res.status(400).json({ error: 'Empty drain distance must be between 100 and 2000 mm.' });
     }
     if (!Number.isInteger(silentHours) || silentHours < 1 || silentHours > 720) {
       return res.status(400).json({ error: 'Silent sensor alert must be between 1 and 720 hours.' });
@@ -538,6 +567,8 @@ async function start() {
     try {
       const settings = await db.updateDashboardSettings({
         fill_threshold: fillThreshold,
+        warn_threshold: warnThreshold,
+        empty_mm: emptyMm,
         silent_hours: silentHours,
         low_battery_mv: lowBatteryMv,
         email_alerts_enabled: emailEnabled,
@@ -601,20 +632,44 @@ async function start() {
   });
 
   // ---------- Site detail ----------
+  app.patch('/api/sites/:siteId', auth.requireAdmin, async (req, res) => {
+    try {
+      const id = parseInt(req.params.siteId, 10);
+      if (isNaN(id)) return res.status(400).json({ error: 'Invalid site id' });
+      const name = req.body.name != null ? String(req.body.name).trim() : null;
+      const lat = req.body.lat != null ? Number(req.body.lat) : null;
+      const lon = req.body.lon != null ? Number(req.body.lon) : null;
+      const fullMm = req.body.full_mm != null && req.body.full_mm !== '' ? Number(req.body.full_mm) : null;
+      if (name !== null && !name) return res.status(400).json({ error: 'Site name cannot be empty.' });
+      if (lat !== null && !Number.isFinite(lat)) return res.status(400).json({ error: 'Invalid latitude.' });
+      if (lon !== null && !Number.isFinite(lon)) return res.status(400).json({ error: 'Invalid longitude.' });
+      if (fullMm !== null && (!Number.isFinite(fullMm) || fullMm < 0 || fullMm > 1000)) {
+        return res.status(400).json({ error: 'Full distance must be between 0 and 1000 mm.' });
+      }
+      const updated = await db.updateSite(id, { name, lat, lon, fullMm });
+      if (!updated) return res.status(404).json({ error: 'Site not found' });
+      res.json(updated);
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to update site' });
+    }
+  });
+
   app.get('/api/sites/:siteId', auth.requireLogin, async (req, res) => {
     try {
       const id = parseInt(req.params.siteId, 10);
       if (isNaN(id)) return res.status(400).json({ error: 'Invalid site id' });
       const site = await db.getSiteById(id);
       if (!site) return res.status(404).json({ error: 'Site not found' });
-      const [latest, prediction, lastClear, nodes, activity] = await Promise.all([
+      const [latest, prediction, lastClear, clearHistory, nodes, activity] = await Promise.all([
         db.getLatestReadingForSite(id),
         db.getLatestPredictionForSite(id),
         db.getLastClearForSite(id),
+        db.getSiteClearHistory(id),
         db.getNodesForSite(id),
         db.getSiteActivity(id),
       ]);
-      res.json({ site, latest: latest || null, prediction: prediction || null, lastClear: lastClear || null, nodes, activity });
+      res.json({ site, latest: latest || null, prediction: prediction || null, lastClear: lastClear || null, clearHistory, nodes, activity });
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'Failed to fetch site' });
@@ -632,8 +687,30 @@ async function start() {
       }
       const requestedLimit = parseInt(req.query.limit, 10) || 100;
       const limit = Math.min(requestedLimit, hours == null ? 1000 : 10000);
-      const rows = await db.getReadingHistoryForSite(id, limit, hours);
-      res.json(rows.reverse());
+      const rows = (await db.getReadingHistoryForSite(id, limit, hours)).reverse();
+      if (req.query.format === 'csv') {
+        const [site, rawSettings] = await Promise.all([db.getSiteById(id), db.getDashboardSettings()]);
+        const defaultEmpty = Number(rawSettings.empty_mm ?? 207);
+        const quote = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
+        const csv = [
+          ['Time', 'Node ID', 'Distance (mm)', 'Fullness (%)', 'Rain', 'Battery (mV)', 'RSSI (dBm)'],
+          ...rows.map(row => {
+            const pctVal = site ? fullnessPercent(row, site, defaultEmpty) : null;
+            return [
+              new Date(row.time).toISOString(),
+              row.node_id,
+              row.tof_mm,
+              pctVal == null ? '' : Math.round(pctVal),
+              row.rain ? 'Yes' : 'No',
+              row.battery_mv ?? '',
+              row.rssi ?? '',
+            ];
+          }),
+        ].map(r => r.map(quote).join(',')).join('\r\n');
+        res.type('text/csv').attachment(`site-${id}-readings.csv`).send(csv);
+        return;
+      }
+      res.json(rows);
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'Failed to fetch readings' });

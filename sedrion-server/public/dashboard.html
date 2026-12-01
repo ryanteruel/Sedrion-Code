@@ -18,29 +18,19 @@
       border-left: 3px solid transparent;
       color: inherit;
       text-decoration: none;
+      animation: fadeUp .32s ease both;
+      animation-delay: calc(min(var(--i, 0), 8) * 40ms);
       transition: background .18s ease, border-left-color .18s ease;
     }
     .row:last-child { border-bottom: 0; }
-    .row:hover, .row:focus-visible { background: #e6f0f5; border-left-color: var(--water); }
+    .row:hover, .row:focus-visible { background: var(--surface-hover); border-left-color: var(--water); }
     .row-arrow { color: var(--water); font-size: 1.4rem; font-weight: 800; text-align: right; transition: transform .18s ease; }
     .row:hover .row-arrow { transform: translateX(3px); }
     .nm { font: 800 1.15rem Archivo, sans-serif; }
     .row .t { margin-top: .35rem; font-weight: 600; font-size: .9rem; }
     .site-status { display: flex; align-items: center; gap: .4rem; }
     .status-icon { font-size: 1.1rem; }
-    .bar { position: relative; overflow: hidden; }
-    .bar:before, .bar:after {
-      content: "";
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      width: 2px;
-      background: #fff;
-      box-shadow: 0 0 0 1px rgba(18,38,58,.65);
-      z-index: 1;
-    }
-    .bar:before { left: 50%; }
-    .bar:after { left: 80%; }
+    .row-forecast-mobile { display: none; font-size: .85rem; color: var(--mute); margin-top: .25rem; }
     .metric-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -48,7 +38,7 @@
       margin: 1.2rem 0;
     }
     .metric {
-      background: #fbfcfb;
+      background: var(--surface);
       border: 1px solid var(--line);
       border-left: 5px solid var(--water);
       border-radius: 8px;
@@ -60,7 +50,7 @@
     .metric:hover {
       transform: translateY(-2px);
       box-shadow: 0 4px 12px rgba(18,38,58,.12);
-      background: #fff;
+      background: var(--card-bg);
     }
     .metric strong { display: block; font: 800 1.8rem/1.2 Archivo, sans-serif; }
     .metric span { color: var(--mute); font-size: .9rem; }
@@ -70,12 +60,12 @@
     .view-controls { display: flex; gap: .5rem; align-items: center; margin-bottom: .7rem; }
     .view-controls [aria-pressed="true"] { background: var(--ink); color: #fff; }
     .dashboard-controls { display:flex; flex-wrap:wrap; justify-content:space-between; gap:.7rem; margin:.6rem 0; }
-    .filter-controls { display:flex; flex:1; min-width:min(100%, 300px); gap:.5rem; }
+    .filter-controls { display:flex; flex-wrap:wrap; flex:1; min-width:min(100%, 320px); gap:.5rem; }
     .filter-controls input, .filter-controls select { margin:0; min-height:44px; }
-    .filter-controls input { flex:1; min-width:140px; }
+    .filter-controls input { flex:1; min-width:160px; }
     .filter-controls select { width:auto; }
-    #sites-map { width: 100%; height: 440px; border: 1px solid var(--line); }
-    .alert-banner { border:2px solid var(--bad); background:#fff3f0; color:#72251b; padding:.8rem 1rem; margin:.8rem 0; }
+    #sites-map { width: 100%; height: 440px; border: 1px solid var(--line); border-radius: 6px; }
+    .alert-banner { border:2px solid var(--bad); background:var(--banner-bad-bg); color:var(--banner-bad-ink); padding:.8rem 1rem; margin:.8rem 0; border-radius:8px; display:flex; justify-content:space-between; align-items:center; gap:.7rem; flex-wrap:wrap; }
     .alert-banner[hidden] { display:none; }
     .bar.stale { opacity:.42; }
     .row-percent { display:block; font-size:1.15rem; font-weight:800; margin-top:.3rem; }
@@ -85,15 +75,20 @@
     .legend { display: flex; flex-wrap: wrap; gap: .7rem 1.2rem; margin-top: .7rem; }
     .legend span { white-space: nowrap; }
     .battery-note { display: block; margin-top: .25rem; }
-    .last-seen-warning { color: var(--bad); font-weight: 700; }
+    .last-seen-warning { color: var(--warn); font-weight: 700; }
     .job {
       display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: .6rem 0;
+      flex-direction: column;
+      gap: .55rem;
+      padding: .8rem 0;
       border-bottom: 1px solid var(--line);
     }
     .job:last-child { border: 0; }
+    .job-head { display:flex; justify-content:space-between; align-items:center; gap:.7rem; flex-wrap:wrap; }
+    .job-actions { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+    .job-clear-form { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; padding:.6rem; background:var(--pill-bg); border-radius:6px; }
+    .job-clear-form[hidden] { display:none; }
+    .job-clear-form input[type="file"] { margin:0; width:auto; flex:1; min-width:180px; }
 
     /* Admin Fleet Node Controls */
     .node-grid {
@@ -106,7 +101,7 @@
       border: 1px solid var(--line);
       border-radius: 8px;
       padding: .9rem 1rem;
-      background: #fff;
+      background: var(--card-bg);
       display: flex;
       flex-direction: column;
       gap: .45rem;
@@ -166,7 +161,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      background: #f1f5f7;
+      background: var(--pill-bg);
       padding: .5rem .8rem;
       border-radius: 6px;
       font-size: .88rem;
@@ -177,6 +172,7 @@
       .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .row { grid-template-columns: minmax(140px, 1fr) minmax(150px, 1fr) minmax(130px, 1fr) 24px; }
       .row-forecast { display: none; }
+      .row-forecast-mobile { display: block; }
     }
     @media (max-width: 620px) {
       .top { flex-wrap:wrap; }
@@ -201,7 +197,7 @@
       <nav class="top-links" id="admin-nav" aria-label="Admin pages" hidden>
         <a href="/devices.html">Devices</a>
         <a href="/cleaners.html">Cleaners</a>
-        <a href="/accounts.html">Accounts</a>
+        <a href="/accounts.html" id="accounts-nav-link">Accounts</a>
         <a href="/settings.html">Settings</a>
         <a href="/reports.html">Reports</a>
       </nav>
@@ -224,7 +220,7 @@
     <details class="panel howto">
       <summary>How monitoring works</summary>
       <p style="margin:.7rem 0 0">A sensor measures the distance to debris. The dashboard uses that reading to estimate how full the drain is, then uses recent readings to forecast when it may need clearing. Forecasts are estimates and improve as more readings arrive.</p>
-      <div class="legend" aria-label="Site status legend">
+      <div class="legend" id="status-legend" aria-label="Site status legend">
         <span class="ok">✓ Normal: below 50% full</span>
         <span class="warn">⚠ Getting full: 50–79%</span>
         <span class="bad">● Needs clearing: 80% or more</span>
@@ -239,12 +235,16 @@
       <div class="metric offline"><strong id="metric-offline">–</strong><span>Sensors offline <span class="info" tabindex="0" role="img" title="Counted as offline after 24 hours without a sensor report." aria-label="Sensors are counted as offline after 24 hours without a report">ⓘ</span></span></div>
       <div class="metric"><strong id="metric-next">–</strong><span>Next predicted clearing <span class="info" tabindex="0" role="img" title="Estimated from recent sensor readings and site history; it is a forecast, not a confirmed deadline." aria-label="Forecast based on recent sensor readings and site history">ⓘ</span></span></div>
     </section>
+    <div class="alert-banner" id="poll-error-banner" role="alert" hidden>
+      <span id="poll-error-text"></span>
+      <button class="btn alt" type="button" onclick="load()">Retry</button>
+    </div>
     <div class="alert-banner" id="alert-banner" role="alert" hidden></div>
-    <div class="alert-banner" id="pending-accounts-banner" style="border-color:var(--water);background:#edf5f6;color:var(--ink)" hidden></div>
+    <div class="alert-banner" id="pending-accounts-banner" style="border-color:var(--water);background:var(--banner-info-bg);color:var(--ink)" hidden></div>
 
     <!-- Worker / Cleaner Assignments -->
     <section class="panel" id="mine" hidden>
-      <h2>Your assigned sites</h2>
+      <h2>What to do now · Your assigned sites</h2>
       <div id="jobs"></div>
     </section>
 
@@ -260,6 +260,11 @@
             <option value="offline">Sensor offline</option>
             <option value="awaiting">Awaiting first reading</option>
             <option value="unknown">Unknown</option>
+          </select>
+          <select id="site-sort" aria-label="Sort sites" onchange="applySiteFilters()">
+            <option value="urgency">Sort: Urgency</option>
+            <option value="name">Sort: Name (A–Z)</option>
+            <option value="last_reading">Sort: Last reading</option>
           </select>
         </div>
         <div class="view-controls" role="group" aria-label="Site view">
@@ -345,14 +350,29 @@
       return { code: 'monitoring', label: 'Monitoring', icon: '✓' };
     }
 
+    function updateLegend() {
+      const fill = Number(window.sedrionThresholds?.fill_threshold ?? 80);
+      const warn = Number(window.sedrionThresholds?.warn_threshold ?? 50);
+      const el = $('status-legend');
+      if (!el) return;
+      el.innerHTML = `
+        <span class="ok">✓ Normal: below ${warn}% full</span>
+        <span class="warn">⚠ Getting full: ${warn}–${fill - 1}%</span>
+        <span class="bad">● Needs clearing: ${fill}% or more</span>
+        <span class="mute">? Unknown / No fresh reading</span>
+        <span class="mute">◷ Awaiting first reading</span>`;
+    }
+
     function siteState(detail) {
+      const fill = Number(window.sedrionThresholds?.fill_threshold ?? 80);
+      const warn = Number(window.sedrionThresholds?.warn_threshold ?? 50);
       const reading = detail.latest;
       const distance = Number(reading && reading.tof_mm);
       const valid = Boolean(reading) && Number.isFinite(distance) && distance >= 0;
       const fresh = valid && !isStale(reading.time, DATA_STALE_HOURS);
       if (fresh) {
         const percent = pct(distance, detail.site);
-        return { code: percent >= 80 ? 'needs' : percent >= 50 ? 'getting' : 'normal', percent, fresh: true };
+        return { code: percent >= fill ? 'needs' : percent >= warn ? 'getting' : 'normal', percent, fresh: true };
       }
       const hasReported = (detail.nodes || []).some(node => nodeLastSeen(detail, node)) ||
         Boolean(reading && reading.time);
@@ -375,7 +395,7 @@
 
     function statusMarkup(state) {
       const values = {
-        needs: ['bad', '●', 'Needs clearing'],
+        needs: ['bad', '<span class="status-dot urgent" aria-hidden="true"></span>', 'Needs clearing'],
         getting: ['warn', '⚠', 'Getting full'],
         normal: ['ok', '✓', 'Normal'],
         unknown: ['mute', '?', 'Unknown · No fresh reading'],
@@ -389,7 +409,10 @@
       const cls = status.code === 'charging' ? 'chg'
         : status.code === 'monitoring' ? 'op'
           : status.code === 'offline' ? 'offline' : 'awaiting';
-      return `<span class="badge ${cls}" title="${status.label}">${status.icon} ${status.label}</span>`;
+      const icon = status.code === 'offline'
+        ? '<span class="status-dot offline" aria-hidden="true"></span>'
+        : esc(status.icon);
+      return `<span class="badge ${cls}" title="${status.label}">${icon} ${status.label}</span>`;
     }
 
     let demoMode = localStorage.getItem('sedrion-demo-mode') === 'true';
@@ -488,6 +511,41 @@
       }
     }
 
+    const previousReadingTimes = new Map();
+    const updatedSiteIds = new Set();
+    let metricsInitialized = false;
+    const reducedMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    function animateMetric(el, target) {
+      const prevText = el.textContent;
+      const targetStr = String(target);
+      if (reducedMotion() || typeof target !== 'number') {
+        el.textContent = targetStr;
+        if (metricsInitialized && prevText !== targetStr) {
+          el.classList.remove('live-flash');
+          void el.offsetWidth;
+          el.classList.add('live-flash');
+        }
+        return;
+      }
+      if (!metricsInitialized) {
+        const start = performance.now();
+        const dur = 380;
+        const step = now => {
+          const progress = Math.min(1, (now - start) / dur);
+          el.textContent = Math.round(target * progress);
+          if (progress < 1) requestAnimationFrame(step);
+          else el.textContent = targetStr;
+        };
+        requestAnimationFrame(step);
+      } else if (prevText !== targetStr) {
+        el.textContent = targetStr;
+        el.classList.remove('live-flash');
+        void el.offsetWidth;
+        el.classList.add('live-flash');
+      }
+    }
+
     async function load() {
       try {
         if (!window.currentSiteDetails) $('rows').innerHTML = '<p class="mute" style="padding:1.3rem">Loading sites…</p>';
@@ -495,7 +553,21 @@
         const det = demoMode
           ? demoDetails()
           : await Promise.all(sites.map(site => j('/api/sites/' + site.site_id)));
+
+        updatedSiteIds.clear();
+        if (window.currentSiteDetails) {
+          det.forEach(d => {
+            const prev = previousReadingTimes.get(d.site.site_id);
+            const cur = d.latest && d.latest.time;
+            if (cur && prev && cur !== prev) updatedSiteIds.add(d.site.site_id);
+          });
+        }
+        det.forEach(d => {
+          if (d.latest && d.latest.time) previousReadingTimes.set(d.site.site_id, d.latest.time);
+        });
+
         window.currentSiteDetails = det;
+        $('poll-error-banner').hidden = true;
 
         const sensors = det.flatMap(detail => (detail.nodes || []).map(node => ({ detail, node })));
         const offlineCount = sensors.filter(({ detail, node }) =>
@@ -510,10 +582,19 @@
             : Number(detail.prediction.predicted_hours_remaining))
           .filter(Number.isFinite)
           .sort((a, b) => a - b)[0];
-        $('metric-attention').textContent = crit;
-        $('metric-ok').textContent = okCount;
-        $('metric-offline').textContent = offlineCount;
-        $('metric-next').textContent = forecast == null ? 'Needs more readings' : left(forecast);
+
+        animateMetric($('metric-attention'), crit);
+        animateMetric($('metric-ok'), okCount);
+        animateMetric($('metric-offline'), offlineCount);
+        const nextEl = $('metric-next');
+        const nextVal = forecast == null ? 'Needs more readings' : left(forecast);
+        if (metricsInitialized && nextEl.textContent !== nextVal) {
+          nextEl.classList.remove('live-flash');
+          void nextEl.offsetWidth;
+          nextEl.classList.add('live-flash');
+        }
+        nextEl.textContent = nextVal;
+        metricsInitialized = true;
 
         const offlineSites = states.filter(({ detail }) =>
           (detail.nodes || []).some(node => sensorState(detail, node).code === 'offline')
@@ -529,30 +610,48 @@
           banner.hidden = true;
         }
 
-        const ordered = states.sort((a, b) => {
-          const urgency = siteUrgency(a.detail) - siteUrgency(b.detail);
-          if (urgency) return urgency;
-          const ap = a.state.percent == null ? -1 : a.state.percent;
-          const bp = b.state.percent == null ? -1 : b.state.percent;
-          return bp - ap || a.detail.site.name.localeCompare(b.detail.site.name);
-        });
-        $('sum').textContent = `${det.length} ${det.length === 1 ? 'site' : 'sites'} monitored`;
-        window.sortedSiteDetails = ordered.map(item => item.detail);
+        $('sum').textContent = `${det.length} ${det.length === 1 ? 'site' : 'sites'} monitored · Updated ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}`;
+        window.sortedSiteDetails = det;
         applySiteFilters();
+        if (me && me.role !== 'admin') jobs();
       } catch (error) {
         $('sum').textContent = 'Could not load sites';
+        $('poll-error-text').textContent = error.message;
+        $('poll-error-banner').hidden = false;
         if (!window.currentSiteDetails) {
           $('rows').innerHTML = `<p class="mute" style="padding:1.3rem" role="alert">${esc(error.message)} <button class="btn alt" onclick="load()">Retry</button></p>`;
-        } else {
-          toast(error.message);
         }
       }
     }
 
+    function sortSiteDetails(list) {
+      const sortBy = ($('site-sort') && $('site-sort').value) || 'urgency';
+      return [...list].sort((a, b) => {
+        if (sortBy === 'name') {
+          return a.site.name.localeCompare(b.site.name);
+        }
+        if (sortBy === 'last_reading') {
+          const at = a.latest && a.latest.time ? new Date(a.latest.time).getTime() : 0;
+          const bt = b.latest && b.latest.time ? new Date(b.latest.time).getTime() : 0;
+          return bt - at || a.site.name.localeCompare(b.site.name);
+        }
+        const urgency = siteUrgency(a) - siteUrgency(b);
+        if (urgency) return urgency;
+        const ap = siteState(a).percent;
+        const bp = siteState(b).percent;
+        const ah = a.prediction && a.prediction.predicted_hours_remaining != null ? Number(a.prediction.predicted_hours_remaining) : Infinity;
+        const bh = b.prediction && b.prediction.predicted_hours_remaining != null ? Number(b.prediction.predicted_hours_remaining) : Infinity;
+        if (ah !== bh) return ah - bh;
+        return (bp == null ? -1 : bp) - (ap == null ? -1 : ap) || a.site.name.localeCompare(b.site.name);
+      });
+    }
+
     function applySiteFilters(source) {
-      const details = source || window.sortedSiteDetails || window.currentSiteDetails || [];
+      const details = sortSiteDetails(source || window.currentSiteDetails || []);
       const query = $('site-search').value.trim().toLowerCase();
       const selected = $('status-filter').value;
+      const fill = Number(window.sedrionThresholds?.fill_threshold ?? 80);
+      const warn = Number(window.sedrionThresholds?.warn_threshold ?? 50);
       const filtered = details.filter(detail => {
         const state = siteState(detail);
         const hasOffline = (detail.nodes || []).some(node => sensorState(detail, node).code === 'offline');
@@ -561,7 +660,7 @@
         return statusMatches && detail.site.name.toLowerCase().includes(query);
       });
       if (!details.length && !window.currentSiteDetails) return;
-      $('rows').innerHTML = filtered.map(detail => {
+      $('rows').innerHTML = filtered.map((detail, index) => {
         const site = detail.site;
         const reading = detail.latest;
         const state = siteState(detail);
@@ -574,7 +673,7 @@
         const seenAt = activeNode ? nodeLastSeen(detail, activeNode) : reading && reading.time;
         const stale = !state.fresh;
         const seenLabel = seenAt
-          ? `Last seen ${esc(relativeTime(seenAt))} · ${esc(new Date(seenAt).toLocaleString())}`
+          ? `Updated ${esc(relativeTime(seenAt))}`
           : 'Awaiting first reading';
         const fullness = percent == null
           ? state.code === 'awaiting' ? 'Awaiting first reading' : 'No fresh data'
@@ -583,20 +682,29 @@
           ? left(detail.prediction.predicted_hours_remaining)
           : 'Needs more readings to predict';
         const badges = (detail.nodes || []).map(node => sensorBadge(detail, node)).join(' ');
+        const rainMarkup = reading && reading.rain
+          ? '<span class="battery-note"><span class="rain-drop" aria-hidden="true"></span>Raining</span>'
+          : '';
+        const flashed = updatedSiteIds.has(site.site_id) ? ' live-flash' : '';
 
         const tag = detail.demo ? 'div' : 'a';
         const href = detail.demo ? '' : ` href="/site.html?id=${encodeURIComponent(site.site_id)}"`;
         return `
-          <${tag} class="row" ${href}>
+          <${tag} class="row${flashed}" style="--i:${index}" ${href}>
             <div>
               <div class="nm">${esc(site.name)}</div>
               <div class="row-percent">${esc(fullness)}</div>
+              <div class="row-forecast-mobile">${esc(forecastText)}</div>
             </div>
             <div class="row-progress">
-              <div class="bar ${stale ? 'stale' : ''}"><i style="width:${percent || 0}%;--c:${color.c}"></i></div>
+              <div class="bar ${stale ? 'stale' : ''}">
+                <span class="bar-mark" style="left:${warn}%" aria-hidden="true"></span>
+                <span class="bar-mark" style="left:${fill}%" aria-hidden="true"></span>
+                <i style="--p:${percent || 0}%;--c:${color.c}"></i>
+              </div>
               <div class="t">${statusMarkup(state)}</div>
             </div>
-            <div class="row-battery">${badges}<br>${batText(batteryMv)}<span class="battery-note ${stale ? 'last-seen-warning' : 'mute'}">${esc(seenLabel)}</span></div>
+            <div class="row-battery">${badges}<br>${batText(batteryMv)}${rainMarkup}<span class="battery-note ${stale ? 'last-seen-warning' : 'mute'}" title="${seenAt ? esc(new Date(seenAt).toLocaleString()) : ''}">${esc(seenLabel)}</span></div>
             <div class="mute row-forecast"><span class="info" title="Estimated from recent sensor readings and site history." aria-label="Estimated from recent sensor readings and site history">ⓘ</span> ${esc(forecastText)}</div>
             <span class="row-arrow" aria-hidden="true">›</span>
           </${tag}>`;
@@ -607,14 +715,68 @@
     async function jobs() {
       const a = await j('/api/my-assignments');
       $('mine').hidden = false;
-      $('jobs').innerHTML = a.map(x => `
+      const bySiteId = new Map((window.currentSiteDetails || []).map(d => [Number(d.site.site_id), d]));
+      const sorted = [...a].sort((x, y) => {
+        const dx = bySiteId.get(Number(x.site_id));
+        const dy = bySiteId.get(Number(y.site_id));
+        const ux = dx ? siteUrgency(dx) : 99;
+        const uy = dy ? siteUrgency(dy) : 99;
+        if (ux !== uy) return ux - uy;
+        const px = dx ? (siteState(dx).percent ?? -1) : -1;
+        const py = dy ? (siteState(dy).percent ?? -1) : -1;
+        return py - px;
+      });
+      $('jobs').innerHTML = sorted.map(x => {
+        const d = bySiteId.get(Number(x.site_id));
+        const st = d ? siteState(d) : null;
+        const pctLabel = st && st.percent != null ? `${Math.round(st.percent)}% full` : 'Status pending';
+        const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(x.lat)},${encodeURIComponent(x.lon)}`;
+        return `
         <div class="job">
-          <span>
-            <b><a href="/site.html?id=${x.site_id}" style="color:inherit">${esc(x.site_name)}</a></b>
-            <span class="mute">(${(+x.lat).toFixed(4)}, ${(+x.lon).toFixed(4)}) • ${esc(x.status)}</span>
-          </span>
-          <button class="btn alt" onclick="done(${x.id})">Mark done</button>
-        </div>`).join('') || '<p class="mute">Nothing assigned to you right now.</p>';
+          <div class="job-head">
+            <div>
+              <b><a href="/site.html?id=${x.site_id}" style="color:inherit">${esc(x.site_name)}</a></b>
+              <div class="mute">${esc(pctLabel)}${st ? ` · ${statusMarkup(st)}` : ''}</div>
+            </div>
+            <div class="job-actions">
+              <a class="btn alt" href="${mapsUrl}" target="_blank" rel="noopener">Open map</a>
+              <button class="btn" type="button" onclick="toggleQuickClear(${x.id})">Mark cleared</button>
+              <button class="btn alt" type="button" onclick="done(${x.id})">Mark done</button>
+            </div>
+          </div>
+          <form class="job-clear-form" id="job-clear-${x.id}" hidden onsubmit="submitQuickClear(event, ${x.site_id}, ${x.id})">
+            <input type="file" id="job-photo-${x.id}" accept="image/jpeg,image/png,image/webp" capture="environment" aria-label="Optional after-cleaning photo">
+            <button class="btn" type="submit">Save &amp; complete</button>
+            <button class="btn alt" type="button" onclick="toggleQuickClear(${x.id}, false)">Cancel</button>
+          </form>
+        </div>`;
+      }).join('') || '<p class="mute">Nothing assigned to you right now.</p>';
+    }
+
+    function toggleQuickClear(id, open) {
+      const form = $(`job-clear-${id}`);
+      if (!form) return;
+      const show = open === undefined ? form.hidden : open;
+      form.hidden = !show;
+    }
+
+    async function submitQuickClear(event, siteId, assignmentId) {
+      event.preventDefault();
+      const fd = new FormData();
+      const photoInput = $(`job-photo-${assignmentId}`);
+      if (photoInput && photoInput.files[0]) fd.append('photo', photoInput.files[0]);
+      try {
+        const res = await fetch(`/api/sites/${encodeURIComponent(siteId)}/clear`, { method: 'POST', body: fd });
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          throw new Error(d.error || res.statusText);
+        }
+        await j(`/api/assignments/${assignmentId}/complete`, null);
+        toast('Site marked cleared and assignment completed.');
+        await Promise.all([load(), jobs()]);
+      } catch (err) {
+        toast(err.message);
+      }
     }
 
     async function done(id) {
@@ -643,6 +805,9 @@
       pickMap.on('click', e => setPin(e.latlng.lat, e.latlng.lng, true));
     }
 
+    const nominatimCache = new Map();
+    let reverseGeoTimer = null;
+
     async function setPin(lat, lon, autoName) {
       $('la').value = lat.toFixed(6);
       $('lo').value = lon.toFixed(6);
@@ -659,36 +824,59 @@
       }
 
       if (autoName) {
-        $('geo-status').textContent = 'Looking up street…';
-        try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}`);
-          const data = await res.json();
-          const road = data.address?.road || data.address?.suburb || data.name || '';
-          const brgy = data.address?.neighbourhood || data.address?.village || data.address?.city || '';
-          const suggested = [road, brgy].filter(Boolean).join(' - ');
-          if (suggested) $('n').value = suggested + ' Drain';
+        clearTimeout(reverseGeoTimer);
+        const key = `rev:${lat.toFixed(4)},${lon.toFixed(4)}`;
+        if (nominatimCache.has(key)) {
+          const cached = nominatimCache.get(key);
+          if (cached) $('n').value = cached + ' Drain';
           $('geo-status').textContent = 'Pinned';
-        } catch {
-          $('geo-status').textContent = '';
+          return;
         }
+        $('geo-status').textContent = 'Looking up street…';
+        reverseGeoTimer = setTimeout(async () => {
+          try {
+            const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}`);
+            const data = await res.json();
+            const road = data.address?.road || data.address?.suburb || data.name || '';
+            const brgy = data.address?.neighbourhood || data.address?.village || data.address?.city || '';
+            const suggested = [road, brgy].filter(Boolean).join(' - ');
+            nominatimCache.set(key, suggested);
+            if (suggested) $('n').value = suggested + ' Drain';
+            $('geo-status').textContent = 'Pinned';
+          } catch {
+            $('geo-status').textContent = '';
+          }
+        }, 450);
       }
     }
 
     async function searchPlace() {
       const query = $('q').value.trim();
       if (!query) return;
+      const cacheKey = `q:${query.toLowerCase()}`;
+      if (nominatimCache.has(cacheKey)) {
+        const hit = nominatimCache.get(cacheKey);
+        if (!hit) {
+          $('geo-status').textContent = 'No match found';
+          return;
+        }
+        pickMap.setView([hit.lat, hit.lon], 17);
+        await setPin(hit.lat, hit.lon, true);
+        return;
+      }
       $('geo-status').textContent = 'Searching…';
       try {
         const res = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(query)}`);
         const results = await res.json();
         if (!results.length) {
+          nominatimCache.set(cacheKey, null);
           $('geo-status').textContent = 'No match found';
           return;
         }
-        const hit = results[0];
-        const lat = parseFloat(hit.lat), lon = parseFloat(hit.lon);
-        pickMap.setView([lat, lon], 17);
-        await setPin(lat, lon, true);
+        const hit = { lat: parseFloat(results[0].lat), lon: parseFloat(results[0].lon) };
+        nominatimCache.set(cacheKey, hit);
+        pickMap.setView([hit.lat, hit.lon], 17);
+        await setPin(hit.lat, hit.lon, true);
       } catch {
         $('geo-status').textContent = 'Search failed';
       }
@@ -723,21 +911,29 @@
       }
     }
 
+    document.addEventListener('visibilitychange', () => {
+      document.body.classList.toggle('tab-hidden', document.hidden);
+      if (!document.hidden && window.currentSiteDetails) {
+        load();
+      }
+    });
+
     (async () => {
       me = await who();
+      await loadThresholds();
+      DATA_STALE_HOURS = window.sedrionThresholds.silent_hours;
+      updateLegend();
+
       if (me.role === 'admin') {
         $('add').hidden = false;
         $('admin-nav').hidden = false;
         $('demo-toggle').hidden = false;
         try {
-          const [settings, users] = await Promise.all([
-            j('/api/settings'),
-            j('/api/users'),
-          ]);
-          DATA_STALE_HOURS = settings.silent_hours;
-          window.sedrionSilentHours = settings.silent_hours;
+          const users = await j('/api/users');
           const pendingCount = users.filter(user => user.is_active === false).length;
           if (pendingCount > 0) {
+            const navLink = $('accounts-nav-link');
+            if (navLink) navLink.textContent = `Accounts (${pendingCount})`;
             const banner = $('pending-accounts-banner');
             banner.innerHTML = `<strong>${pendingCount}</strong> account ${pendingCount === 1 ? 'request is' : 'requests are'} waiting for your approval. <a href="/accounts.html">Review in Accounts</a>`;
             banner.hidden = false;
@@ -749,13 +945,12 @@
         demoMode = false;
         localStorage.setItem('sedrion-demo-mode', 'false');
         $('demo-toggle').hidden = true;
-        jobs();
       }
       $('demo-toggle').setAttribute('aria-pressed', String(demoMode));
       $('demo-toggle').textContent = demoMode ? 'Turn demo data off' : 'Enable demo data';
       $('demo-badge').hidden = !demoMode;
       await load();
-      setInterval(load, 15000);
+      setInterval(() => { if (!document.hidden) load(); }, 15000);
     })();
   </script>
 </body>

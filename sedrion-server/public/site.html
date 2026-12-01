@@ -156,8 +156,14 @@
     .site-layout > .panel.chart-panel { grid-column: 1; grid-row: 2; }
     .site-layout > .panel.nodes-panel { grid-column: 2; grid-row: 2; }
     .site-layout > .panel.location-panel { grid-column: 1 / -1; grid-row: 3; }
-    .site-layout > .panel.acts { grid-column: 1 / -1; grid-row: 4; }
-    .site-layout > .panel.danger-zone { grid-row: 5; }
+    .site-layout > .panel.history-panel { grid-column: 1 / -1; grid-row: 4; }
+    .site-layout > .panel.acts { grid-column: 1 / -1; grid-row: 5; }
+    .site-layout > .panel.activity-panel { grid-column: 1 / -1; grid-row: 6; }
+    .site-layout > .panel.danger-zone { grid-row: 7; }
+    .table-wrap { overflow-x: auto; }
+    .history-table { width: 100%; border-collapse: collapse; min-width: 560px; }
+    .history-table th, .history-table td { text-align: left; padding: .65rem .75rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    .history-table th { background: var(--pill-bg); font-size: .875rem; }
     .detail-group { margin-top: .9rem; }
     .detail-group h2 { font-size: .95rem; margin-bottom: .35rem; }
     .detail-list {
@@ -410,13 +416,14 @@
     <section class="panel chart-panel">
       <div class="chart-heading">
         <div>
-          <h2 style="margin:0">Sensor readings</h2>
-          <p class="mute" style="margin:.15rem 0 0">Distance from sensor to debris; lower readings mean a fuller drain.</p>
+          <h2 style="margin:0">Fullness &amp; rainfall</h2>
+          <p class="mute" style="margin:.15rem 0 0">Percent full over time (higher means fuller) with rain periods shaded.</p>
         </div>
         <div class="range-controls" role="group" aria-label="Chart time range">
           <button class="btn alt" type="button" data-range="24" aria-pressed="false" onclick="setChartRange(24)">24h</button>
           <button class="btn alt" type="button" data-range="168" aria-pressed="false" onclick="setChartRange(168)">7d</button>
           <button class="btn alt" type="button" data-range="720" aria-pressed="true" onclick="setChartRange(720)">30d</button>
+          <a class="btn alt" id="export-csv-btn" href="#">Export CSV</a>
         </div>
       </div>
       <div class="chart"><canvas id="ch"></canvas></div>
@@ -465,6 +472,14 @@
     <section class="panel nodes-panel">
       <h2>Sensors at this site</h2>
       <div id="nodes"></div>
+    </section>
+
+    <section class="panel history-panel table-wrap">
+      <h2>Clearing &amp; refill history</h2>
+      <table class="history-table">
+        <thead><tr><th>Cleared at</th><th>Cleared by</th><th>Note / Photo</th><th>Verification</th><th>Time until next clear</th></tr></thead>
+        <tbody id="clear-history-rows"><tr><td colspan="5" class="mute">Loading history…</td></tr></tbody>
+      </table>
     </section>
 
     <section class="panel acts" id="acts"></section>
@@ -582,6 +597,9 @@
       const hasReported = d.nodes.some(node => lastSeenForNode(node, l)) || Boolean(l && l.time);
       const siteState = readingFresh ? 'fresh' : hasReported ? 'unknown' : 'awaiting';
 
+      const fillThreshold = Number(window.sedrionThresholds?.fill_threshold ?? 80);
+      const warnThreshold = Number(window.sedrionThresholds?.warn_threshold ?? 50);
+
       $('pc').textContent = ok ? Math.round(p) + '%' : '–';
       $('gf').style.height = (p || 0) + '%';
       $('gf').style.setProperty('--c', t.c);
@@ -590,7 +608,7 @@
         ? (ok ? `? Unknown · no fresh reading; last known ${Math.round(p)}% full` : '? Unknown · no fresh reading')
         : siteState === 'awaiting'
           ? '◷ Awaiting first reading'
-          : ok ? `${p >= 80 ? '●' : p >= 50 ? '⚠' : '✓'} ${t.w}` : '⚠ Sensor reading needs checking';
+          : ok ? `${p >= fillThreshold ? '●' : p >= warnThreshold ? '⚠' : '✓'} ${t.w}` : '⚠ Sensor reading needs checking';
       $('st').className = 'sl ' + (siteState === 'fresh' ? t.k : 'mute');
       $('gw').style.setProperty('--c', siteState === 'fresh' ? t.c : '#8795a1');
 
@@ -604,7 +622,9 @@
       $('height').textContent = baselineAvailable
         ? `${Math.max(0, Number(sourceNode.tare_mm) - Number(l.tof_mm))} mm`
         : '–';
-      $('rain').textContent = l ? (l.rain ? 'Raining' : 'Dry') : '–';
+      $('rain').innerHTML = l
+        ? (l.rain ? '<span class="rain-drop" aria-hidden="true"></span>Raining' : 'Dry')
+        : '–';
       $('bat').textContent = fmtBat(latestMv);
       $('rssi').textContent = l && l.rssi != null ? Math.round(l.rssi) + ' dBm' : 'No data';
       $('upd').textContent = l
@@ -654,6 +674,10 @@
           </div>`;
       }).join('') || '<p class="mute">No nodes registered here yet.</p>';
       renderActivity(d.activity || []);
+      renderClearHistory(d.clearHistory || []);
+
+      const csvBtn = $('export-csv-btn');
+      if (csvBtn) csvBtn.href = `${B}/readings?hours=${chartRangeHours}&limit=10000&format=csv`;
 
       if (!map) {
         map = L.map('map').setView([s.lat, s.lon], 16);
@@ -662,6 +686,33 @@
         }).addTo(map);
         L.marker([s.lat, s.lon]).addTo(map);
       }
+    }
+
+    function renderClearHistory(rows) {
+      const tbody = $('clear-history-rows');
+      if (!tbody) return;
+      tbody.innerHTML = rows.map(row => {
+        const ver = row.verification_status === 'cleared'
+          ? '<span class="ok">Verified</span>'
+          : row.verification_status === 'needs_review'
+            ? '<span class="warn">Needs review</span>'
+            : '<span class="mute">Pending reading</span>';
+        const refill = row.hours_until_next_clear == null
+          ? '<span class="mute">Current cycle</span>'
+          : Number(row.hours_until_next_clear) < 48
+            ? `${Number(row.hours_until_next_clear).toFixed(1)} hours`
+            : `${(Number(row.hours_until_next_clear) / 24).toFixed(1)} days`;
+        const noteParts = [];
+        if (row.note) noteParts.push(esc(row.note));
+        if (row.photo_url) noteParts.push(`<a href="${esc(row.photo_url)}" target="_blank" rel="noopener">View photo</a>`);
+        return `<tr>
+          <td>${esc(new Date(row.cleared_at).toLocaleString())}<div class="mute">${esc(relativeTime(row.cleared_at))}</div></td>
+          <td>${esc(row.operator || '—')}</td>
+          <td>${noteParts.join(' · ') || '<span class="mute">—</span>'}</td>
+          <td>${ver}</td>
+          <td>${refill}</td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="5" class="mute">No clearing events recorded yet.</td></tr>';
     }
 
     function renderActivity(items) {
@@ -828,6 +879,8 @@
 
     function plot(r, s) {
       window.currentSite = s;
+      const csvBtn = $('export-csv-btn');
+      if (csvBtn) csvBtn.href = `${B}/readings?hours=${chartRangeHours}&limit=10000&format=csv`;
       const cutoff = Date.now() - chartRangeHours * 60 * 60 * 1000;
       const visible = r.filter(x => new Date(x.time).getTime() >= cutoff);
       const lb = visible.map((reading, index) => {
@@ -841,16 +894,19 @@
           ? date.toLocaleDateString([], { month: 'short', day: 'numeric' })
           : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
       });
-      const maxPlausibleDistance = Math.max(800, Number(s.empty_mm || 500) * 1.5);
+      const maxPlausibleDistance = Math.max(800, Number(s.empty_mm || window.sedrionThresholds?.empty_mm || 500) * 2.5);
       const zeroCount = visible.filter(reading => Number(reading.tof_mm) === 0).length;
       const outlierCount = visible.filter(reading => Number(reading.tof_mm) > maxPlausibleDistance).length;
-      const dt = visible.map(reading => {
+      const fullnessData = visible.map(reading => {
         const value = Number(reading.tof_mm);
-        return value >= 0 && value <= maxPlausibleDistance ? value : null;
+        if (value < 0 || value > maxPlausibleDistance || !Number.isFinite(value)) return null;
+        return Math.round(pct(value, s) * 10) / 10;
       });
-      const threshold = s.full_mm ?? 50;
+      const rainData = visible.map(reading => (reading.rain ? 1 : 0));
+      const fillThreshold = Number(window.sedrionThresholds?.fill_threshold ?? 80);
+      const warnThreshold = Number(window.sedrionThresholds?.warn_threshold ?? 50);
       const notes = [];
-      if (zeroCount) notes.push(`${zeroCount} zero-mm ${zeroCount === 1 ? 'reading is' : 'readings are'} flagged in red.`);
+      if (zeroCount) notes.push(`${zeroCount} zero-mm ${zeroCount === 1 ? 'reading is' : 'readings are'} flagged.`);
       if (outlierCount) notes.push(`${outlierCount} extreme ${outlierCount === 1 ? 'reading is' : 'readings are'} hidden as likely outliers.`);
       $('chart-note').textContent = notes.length
         ? `${notes.join(' ')} Verify these sensor values.`
@@ -859,6 +915,7 @@
             ? `No readings in this range. The latest is ${relativeTime(r[r.length - 1].time)}; try a wider range.`
             : 'No sensor readings have been recorded yet.';
 
+      const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (!chart) {
         Chart.defaults.color = '#5d7185';
         chart = new Chart($('ch'), {
@@ -867,22 +924,45 @@
             labels: lb,
             datasets: [
               {
-                label: 'Distance from sensor (mm)',
-                data: dt,
+                label: 'Fullness (%)',
+                data: fullnessData,
+                yAxisID: 'y',
                 borderColor: '#1f6f9f',
-                backgroundColor: 'rgba(31,111,159,.12)',
+                backgroundColor: 'rgba(31,111,159,.14)',
                 fill: true,
-                pointRadius: context => context.raw === 0 ? 5 : 1.5,
-                pointBackgroundColor: context => context.raw === 0 ? '#c8472b' : '#1f6f9f',
+                pointRadius: context => visible[context.dataIndex] && Number(visible[context.dataIndex].tof_mm) === 0 ? 5 : 1.5,
+                pointBackgroundColor: context => visible[context.dataIndex] && Number(visible[context.dataIndex].tof_mm) === 0 ? '#c8472b' : '#1f6f9f',
                 tension: .25,
                 spanGaps: false
               },
               {
-                label: 'Full threshold',
-                data: visible.map(() => threshold),
+                label: 'Rain',
+                data: rainData,
+                yAxisID: 'yRain',
+                borderColor: 'rgba(31,111,159,.45)',
+                backgroundColor: 'rgba(31,111,159,.18)',
+                borderWidth: 1,
+                stepped: true,
+                fill: true,
+                pointRadius: 0
+              },
+              {
+                label: `Alert (${fillThreshold}%)`,
+                data: visible.map(() => fillThreshold),
+                yAxisID: 'y',
                 borderColor: '#c8472b',
                 borderDash: [6, 4],
                 borderWidth: 1.5,
+                pointRadius: 0,
+                fill: false
+              },
+              {
+                label: `Getting full (${warnThreshold}%)`,
+                data: visible.map(() => warnThreshold),
+                yAxisID: 'y',
+                borderColor: '#b7791f',
+                borderDash: [4, 4],
+                borderWidth: 1.2,
                 pointRadius: 0,
                 fill: false
               }
@@ -890,14 +970,19 @@
           },
           options: {
             maintainAspectRatio: false,
-            animation: false,
+            animation: reduceMotion ? false : { duration: 750, easing: 'easeOutQuart' },
             interaction: { intersect: false, mode: 'index' },
             plugins: { legend: { display: true, position: 'bottom' } },
             scales: {
               y: {
-                suggestedMin: Math.max(0, threshold - 30),
-                suggestedMax: s.empty_mm ?? 500,
-                title: { display: true, text: 'Distance from sensor (mm)' }
+                min: 0,
+                max: 100,
+                title: { display: true, text: 'Drain fullness (%)' }
+              },
+              yRain: {
+                display: false,
+                min: 0,
+                max: 1.2
               },
               x: { ticks: { maxTicksLimit: 6, maxRotation: 0, autoSkip: true } }
             }
@@ -905,9 +990,13 @@
         });
       } else {
         chart.data.labels = lb;
-        chart.data.datasets[0].data = dt;
-        chart.data.datasets[1].data = visible.map(() => threshold);
-        chart.update();
+        chart.data.datasets[0].data = fullnessData;
+        chart.data.datasets[1].data = rainData;
+        chart.data.datasets[2].label = `Alert (${fillThreshold}%)`;
+        chart.data.datasets[2].data = visible.map(() => fillThreshold);
+        chart.data.datasets[3].label = `Getting full (${warnThreshold}%)`;
+        chart.data.datasets[3].data = visible.map(() => warnThreshold);
+        chart.update('none');
       }
     }
 
@@ -1083,6 +1172,21 @@
 
       if (me.role === 'admin') {
         $('danger-zone').hidden = false;
+        mk(a, 'Edit site', async () => {
+          const site = window.currentSite;
+          if (!site) return;
+          const nextName = prompt('Site name:', site.name);
+          if (nextName === null) return;
+          const nextFull = prompt('Full distance from sensor (mm):', String(site.full_mm ?? 50));
+          if (nextFull === null) return;
+          try {
+            await j(B, { name: nextName.trim(), full_mm: Number(nextFull) }, 'PATCH');
+            toast('Site updated.');
+            refresh();
+          } catch (err) {
+            toast(err.message);
+          }
+        }, 'alt');
         mk(a, 'Manage devices', () => { location.href = '/devices.html'; }, 'alt');
 
         mk(a, 'Assign a cleaner', openAssignModal, 'alt');
@@ -1111,24 +1215,24 @@
       }
     }
 
+    document.addEventListener('visibilitychange', () => {
+      document.body.classList.toggle('tab-hidden', document.hidden);
+      if (!document.hidden && id) refresh();
+    });
+
     (async () => {
       if (!id) {
         $('nm').textContent = 'No site selected';
         return;
       }
       me = await who();
+      await loadThresholds();
       if (me.role === 'admin') {
         $('upload-photo-btn').hidden = false;
-        try {
-          const settings = await j('/api/settings');
-          window.sedrionSilentHours = settings.silent_hours;
-        } catch (error) {
-          toast(error.message);
-        }
       }
       acts();
       await refresh();
-      setInterval(refresh, 10000);
+      setInterval(() => { if (!document.hidden) refresh(); }, 10000);
     })();
   </script>
 </body>
