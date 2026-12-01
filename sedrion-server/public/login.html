@@ -27,8 +27,8 @@
     }
     .logo-drop-wrap {
       position: relative;
-      width: 26px;
-      height: 40px;
+      width: 34px;
+      height: 44px;
       display: flex;
       align-items: flex-end;
       justify-content: center;
@@ -40,35 +40,59 @@
       background: var(--water);
       border-radius: 50%/65% 65% 35% 35%;
       transform-origin: center bottom;
-      animation: rainFall 3.2s cubic-bezier(.45, 0, .85, .5) infinite;
+      animation: rainFall 2.4s cubic-bezier(.5, 0, .9, .5) infinite;
     }
-    .logo-drop-wrap::after {
-      content: "";
+    .splash-piece {
       position: absolute;
-      bottom: 0;
+      bottom: 2px;
       left: 50%;
-      width: 26px;
-      height: 8px;
-      margin-left: -13px;
-      border: 2px solid var(--water);
-      border-radius: 50%;
+      width: 6px;
+      height: 6px;
+      margin-left: -3px;
+      background: var(--water);
+      border-radius: 50%/60% 60% 40% 40%;
       opacity: 0;
-      transform: scale(.2);
-      animation: rainSplash 3.2s ease-out infinite;
+      pointer-events: none;
     }
+    .splash-piece.p1 { animation: splashL1 2.4s ease-out infinite; }
+    .splash-piece.p2 { animation: splashL2 2.4s ease-out infinite; }
+    .splash-piece.p3 { animation: splashR1 2.4s ease-out infinite; }
+    .splash-piece.p4 { animation: splashR2 2.4s ease-out infinite; }
+
     @keyframes rainFall {
-      0%   { transform: translateY(-22px) scaleY(1.15) scaleX(.85); opacity: 0; }
-      14%  { opacity: 1; }
-      42%  { transform: translateY(0) scaleY(1) scaleX(1); opacity: 1; }
-      48%  { transform: translateY(2px) scaleY(.76) scaleX(1.22); opacity: 1; }
-      56%  { transform: translateY(0) scaleY(1.04) scaleX(.96); opacity: 1; }
-      65%, 100% { transform: translateY(0) scaleY(1) scaleX(1); opacity: 1; }
+      0%   { transform: translateY(-34px) scaleY(1.2) scaleX(.82); opacity: 0; }
+      15%  { opacity: 1; }
+      44%  { transform: translateY(0) scaleY(1.05) scaleX(.95); opacity: 1; }
+      47%  { transform: translateY(3px) scaleY(.45) scaleX(1.35); opacity: 0; }
+      48%, 100% { transform: translateY(3px) scale(.2); opacity: 0; }
     }
-    @keyframes rainSplash {
-      0%, 42% { opacity: 0; transform: scale(.2); }
-      48%     { opacity: .85; transform: scale(.55); }
-      72%     { opacity: 0; transform: scale(1.65); }
-      100%    { opacity: 0; transform: scale(1.65); }
+    @keyframes splashL1 {
+      0%, 44% { opacity: 0; transform: translate(0, 0) scale(.4); }
+      49%     { opacity: 1; transform: translate(-11px, -14px) scale(1); }
+      72%     { opacity: 0; transform: translate(-18px, 3px) scale(.35); }
+      100%    { opacity: 0; transform: translate(-18px, 3px) scale(.35); }
+    }
+    @keyframes splashL2 {
+      0%, 44% { opacity: 0; transform: translate(0, 0) scale(.4); }
+      49%     { opacity: .95; transform: translate(-6px, -20px) scale(.85); }
+      74%     { opacity: 0; transform: translate(-10px, 2px) scale(.3); }
+      100%    { opacity: 0; transform: translate(-10px, 2px) scale(.3); }
+    }
+    @keyframes splashR1 {
+      0%, 44% { opacity: 0; transform: translate(0, 0) scale(.4); }
+      49%     { opacity: 1; transform: translate(11px, -14px) scale(1); }
+      72%     { opacity: 0; transform: translate(18px, 3px) scale(.35); }
+      100%    { opacity: 0; transform: translate(18px, 3px) scale(.35); }
+    }
+    @keyframes splashR2 {
+      0%, 44% { opacity: 0; transform: translate(0, 0) scale(.4); }
+      49%     { opacity: .95; transform: translate(6px, -20px) scale(.85); }
+      74%     { opacity: 0; transform: translate(10px, 2px) scale(.3); }
+      100%    { opacity: 0; transform: translate(10px, 2px) scale(.3); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .logo-drop { animation: none !important; opacity: 1 !important; transform: none !important; }
+      .splash-piece { display: none !important; }
     }
     .big {
       font: 800 clamp(3rem, 12vw, 5rem)/.9 Archivo, sans-serif;
@@ -200,7 +224,13 @@
 <body>
   <main class="box">
     <div class="logo-row">
-      <div class="logo-drop-wrap" aria-hidden="true"><div class="logo-drop"></div></div>
+      <div class="logo-drop-wrap" aria-hidden="true">
+        <div class="logo-drop"></div>
+        <span class="splash-piece p1"></span>
+        <span class="splash-piece p2"></span>
+        <span class="splash-piece p3"></span>
+        <span class="splash-piece p4"></span>
+      </div>
       <p class="big">Sedrion</p>
     </div>
     <p class="mute" style="margin:0 0 1.4rem">Know which drain filter fills next, before it floods.</p>
@@ -237,10 +267,11 @@
           </div>
         </div>
 
-        <label for="reg-role">Account Type</label>
+        <label for="reg-role">Account Role</label>
         <select id="reg-role" style="width:100%;margin:.3rem 0 .8rem">
-          <option value="cleaner">Employee (Field Cleaner)</option>
-          <option value="admin">Administrator</option>
+          <option value="cleaner">Cleaner (Field team)</option>
+          <option value="employee">Employee (Dashboard viewer)</option>
+          <option value="admin">Admin (Dashboard manager)</option>
         </select>
 
         <label for="reg-username">Username</label>

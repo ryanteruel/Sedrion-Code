@@ -196,7 +196,7 @@ async function start() {
     if (!first_name || !last_name || !username || !email || !password) {
       return res.status(400).json({ error: 'All fields are required.' });
     }
-    const cleanRole = role === 'admin' ? 'admin' : 'cleaner';
+    const cleanRole = ['admin', 'employee', 'cleaner'].includes(role) ? role : 'cleaner';
     const cleanUsername = String(username).trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(cleanUsername)) {
       return res.status(400).json({
@@ -414,8 +414,8 @@ async function start() {
 
   app.patch('/api/users/:userId/role', auth.requireAdmin, async (req, res) => {
     const { role } = req.body;
-    if (!['admin', 'cleaner'].includes(role)) {
-      return res.status(400).json({ error: 'role must be admin or cleaner' });
+    if (!['admin', 'employee', 'cleaner'].includes(role)) {
+      return res.status(400).json({ error: 'role must be admin, employee, or cleaner' });
     }
     if (Number(req.params.userId) === Number(req.session.user.user_id) && role !== 'admin') {
       return res.status(400).json({ error: 'You cannot change your own admin role.' });

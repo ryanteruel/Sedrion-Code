@@ -559,7 +559,7 @@
         $('sum').textContent = `${det.length} ${det.length === 1 ? 'site' : 'sites'} monitored · Updated ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}`;
         window.sortedSiteDetails = det;
         applySiteFilters();
-        if (me && me.role !== 'admin') jobs();
+        if (me && me.role === 'cleaner') jobs();
       } catch (error) {
         $('sum').textContent = 'Could not load sites';
         $('poll-error-text').textContent = error.message;

@@ -1230,6 +1230,9 @@
       if (me.role === 'admin') {
         $('upload-photo-btn').hidden = false;
       }
+      if (me.role === 'employee') {
+        $('clear-top').hidden = true;
+      }
       acts();
       await refresh();
       setInterval(() => { if (!document.hidden) refresh(); }, 10000);
