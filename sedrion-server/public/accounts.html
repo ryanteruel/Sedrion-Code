@@ -48,11 +48,13 @@
   <script src="/app.js"></script>
   <script>
     let me = null;
+    let usersById = new Map();
 
     async function loadAccounts() {
       $('error').textContent = '';
       try {
         const users = await j('/api/users');
+        usersById = new Map(users.map(u => [Number(u.user_id), u]));
         const pending = users.filter(user => user.is_active === false);
         const active = users.filter(user => user.is_active !== false);
 
@@ -63,7 +65,7 @@
           <td>${esc(relativeTime(user.created_at))}</td>
           <td><div class="actions">
             <button class="btn" type="button" onclick="approveAccount(${user.user_id})">Accept</button>
-            <button class="btn alt" type="button" onclick="removeAccount(${user.user_id}, ${JSON.stringify(user.username)}, true)">Decline</button>
+            <button class="btn alt" type="button" onclick="removeAccount(${user.user_id}, true)">Decline</button>
           </div></td>
         </tr>`).join('') || '<tr><td colspan="5">No accounts waiting for approval.</td></tr>';
 
@@ -81,7 +83,7 @@
               </select>
             </td>
             <td><div class="actions">
-              <button class="btn alt" type="button" ${isSelf ? 'disabled' : ''} onclick="removeAccount(${user.user_id}, ${JSON.stringify(user.username)}, false)">Remove</button>
+              <button class="btn alt" type="button" ${isSelf ? 'disabled' : ''} onclick="removeAccount(${user.user_id}, false)">Remove</button>
             </div></td>
           </tr>`;
         }).join('') || '<tr><td colspan="5">No active accounts.</td></tr>';
@@ -113,7 +115,9 @@
       }
     }
 
-    async function removeAccount(userId, username, isPending) {
+    async function removeAccount(userId, isPending) {
+      const user = usersById.get(Number(userId));
+      const username = user ? user.username : `account #${userId}`;
       const promptText = isPending
         ? `Decline and delete pending request for ${username}?`
         : `Remove account ${username}?`;
