@@ -326,8 +326,19 @@ async function start() {
 
       res.json({ success: true, email: cleanEmail });
     } catch (err) {
-      console.error(err);
-      res.status(500).json({ error: 'Failed to send recovery email.' });
+      console.error('[FORGOT PASSWORD ERROR]', err);
+      resetCodes.delete(cleanEmail);
+      if (err.code === 'EAUTH' || err.responseCode === 535) {
+        return res.status(500).json({
+          error: 'Gmail rejected SMTP_USER / SMTP_PASS. Make sure SMTP_PASS is a 16-character Google App Password (not your regular Gmail password).',
+        });
+      }
+      if (err.code === 'ETIMEDOUT' || err.code === 'ECONNECTION' || err.code === 'ESOCKET') {
+        return res.status(500).json({
+          error: 'Could not connect to Gmail SMTP from the server (connection timed out).',
+        });
+      }
+      res.status(500).json({ error: `Failed to send recovery email: ${err.message || 'Unknown error'}` });
     }
   });
 

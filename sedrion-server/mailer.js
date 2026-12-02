@@ -12,6 +12,9 @@ const transporter = isConfigured
         user: GMAIL_USER,
         pass: GMAIL_APP_PASSWORD.replace(/\s+/g, ''),
       },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
     })
   : null;
 
