@@ -140,6 +140,7 @@ async function updateUserPassword(userId, passwordHash) {
 }
 
 async function deleteUser(userId) {
+  await pool.query('DELETE FROM assignments WHERE assigned_to = $1 OR assigned_by = $1', [userId]);
   const result = await pool.query(
     `DELETE FROM users WHERE user_id = $1 RETURNING user_id, username`,
     [userId]
@@ -190,6 +191,12 @@ async function updateSiteHeading(siteId, heading) {
 }
 
 async function deleteSite(siteId) {
+  await pool.query('DELETE FROM sedrion_alert_state WHERE site_id = $1', [siteId]);
+  await pool.query(
+    `DELETE FROM node_calibrations
+     WHERE node_id IN (SELECT node_id FROM nodes WHERE site_id = $1)`,
+    [siteId]
+  );
   await pool.query('DELETE FROM site_cleaner_assignments WHERE site_id = $1', [siteId]);
   await pool.query('DELETE FROM site_activity WHERE site_id = $1', [siteId]);
   await pool.query('DELETE FROM sensor_readings WHERE site_id = $1', [siteId]);
@@ -514,6 +521,7 @@ async function updateCleaner(cleanerId, { name, phone, email }) {
 }
 
 async function deleteCleaner(cleanerId) {
+  await pool.query('DELETE FROM site_cleaner_assignments WHERE cleaner_id = $1', [cleanerId]);
   const result = await pool.query(
     'DELETE FROM cleaners WHERE cleaner_id = $1 RETURNING cleaner_id',
     [cleanerId]
@@ -610,6 +618,33 @@ async function clearAlertState(alertKey) {
 }
 
 async function getPendingAssignmentsForUser(userId) {
+  // Backfill any cleaner-contact assignments matching this user that don't yet have a task row
+  await pool.query(
+    `INSERT INTO assignments (site_id, assigned_to, assigned_by, assigned_at)
+     SELECT DISTINCT ON (sca.site_id) sca.site_id, u.user_id, u.user_id, sca.assigned_at
+     FROM site_cleaner_assignments sca
+     JOIN cleaners c ON c.cleaner_id = sca.cleaner_id
+     JOIN users u ON u.user_id = $1
+     WHERE (
+       (c.email IS NOT NULL AND (LOWER(c.email) = LOWER(u.email) OR LOWER(c.email) = LOWER(u.username)))
+       OR LOWER(c.name) = LOWER(COALESCE(u.full_name, ''))
+       OR LOWER(c.name) = LOWER(u.username)
+     )
+     AND NOT EXISTS (
+       SELECT 1 FROM assignments a
+       WHERE a.site_id = sca.site_id
+         AND a.assigned_to = u.user_id
+         AND a.assigned_at >= sca.assigned_at - INTERVAL '1 minute'
+     )
+     AND NOT EXISTS (
+       SELECT 1 FROM maintenance_events m
+       WHERE m.site_id = sca.site_id
+         AND m.cleared_at >= sca.assigned_at
+     )
+     ORDER BY sca.site_id, sca.assigned_at DESC`,
+    [userId]
+  );
+
   const result = await pool.query(
     `SELECT a.*, s.name AS site_name, s.lat, s.lon
      FROM assignments a
