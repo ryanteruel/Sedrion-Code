@@ -91,7 +91,6 @@
           <td>${esc(cleaner.name)}</td><td>${esc(cleaner.phone || '—')}</td><td>${esc(cleaner.email || '—')}</td>
           <td><div class="actions">
             <button class="btn alt" type="button" onclick="editCleaner(${cleaner.cleaner_id})">Edit</button>
-            <button class="btn alt" type="button" onclick="removeCleaner(${cleaner.cleaner_id})">Delete</button>
           </div></td>
         </tr>`).join('') || '<tr><td colspan="4">No cleaner contacts yet.</td></tr>';
       } catch (error) {
@@ -127,18 +126,6 @@
       $('save-button').textContent = 'Save changes';
       $('cancel-button').hidden = false;
       $('name').focus();
-    }
-
-    async function removeCleaner(id) {
-      const cleaner = cleaners.find(item => item.cleaner_id === id);
-      if (!cleaner || !confirm(`Remove ${cleaner.name} from cleaner contacts?`)) return;
-      try {
-        await j(`/api/cleaners/${id}`, null, 'DELETE');
-        toast('Cleaner contact removed.');
-        await loadCleaners();
-      } catch (error) {
-        $('error').textContent = error.message;
-      }
     }
 
     function resetForm() {
