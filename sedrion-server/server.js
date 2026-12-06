@@ -1,6 +1,14 @@
+const path = require('path');
+const fs = require('fs');
+for (const envPath of [path.join(__dirname, '..', '.env'), path.join(__dirname, '.env')]) {
+  if (fs.existsSync(envPath) && typeof process.loadEnvFile === 'function') {
+    process.loadEnvFile(envPath);
+    break;
+  }
+}
+
 const express = require('express');
 const session = require('express-session');
-const path = require('path');
 const db = require('./db');
 const auth = require('./auth');
 const mailer = require('./mailer');
@@ -18,7 +26,6 @@ if (isProduction) app.set('trust proxy', 1);
 
 const LOGIN_PAGE = '/login.html';
 const DASHBOARD_FILE = 'dashboard.html';
-const fs = require('fs');
 const crypto = require('crypto');
 const multer = require('multer');
 
