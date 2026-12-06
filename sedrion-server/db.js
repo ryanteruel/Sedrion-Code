@@ -4,11 +4,13 @@ if (process.env.NODE_ENV === 'production' && !process.env.DATABASE_URL) {
   throw new Error('DATABASE_URL must be configured in production.');
 }
 
+const dbUrl = process.env.DATABASE_URL || '';
+const isLocalDb = !dbUrl || /@(localhost|127\.0\.0\.1)(:|\/|$)/i.test(dbUrl);
+const useSsl = process.env.DB_SSL === 'true' || (!isLocalDb && process.env.DB_SSL !== 'false');
+
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: {
-    rejectUnauthorized: false,
-  },
+  connectionString: dbUrl || undefined,
+  ssl: useSsl ? { rejectUnauthorized: false } : false,
 });
 
 async function query(text, params) {
