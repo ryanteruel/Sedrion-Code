@@ -279,13 +279,11 @@
     }
 
     #map {
-      height: 280px;
+      height: 340px;
       border: 1px solid var(--ink);
     }
 
-    .leaflet-tile-pane {
-      filter: saturate(.5) contrast(.95);
-    }
+
 
     .node {
       display: flex;
@@ -453,12 +451,19 @@
       </div>
       <div class="location-content" id="tab-street" role="tabpanel" aria-labelledby="tab-street-button" hidden>
         <p class="mute" id="streetview-note">Checking Street View availability…</p>
-        <iframe id="streetview-frame" title="Google Street View of this drain site" loading="lazy" referrerpolicy="no-referrer-when-downgrade" hidden></iframe>
-        <div class="admin-heading" id="heading-controls" hidden>
-          <label for="street-heading">View direction (0–359.99°)
-            <input id="street-heading" type="number" min="0" max="359.99" step="0.01" value="0">
-          </label>
-          <button class="btn alt" type="button" onclick="saveHeading()">Save direction</button>
+        <iframe id="streetview-frame" title="Google Street View of this drain site" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen hidden></iframe>
+        <p class="mute" id="streetview-hint" hidden style="font-size:.82rem;margin:.4rem 0 0">
+          If the view stays grey, Google has no Street View photos at this exact spot. Use "Open in Google Maps" to look from the nearest road.
+        </p>
+        <div class="street-actions">
+          <a class="btn alt" id="streetview-open" target="_blank" rel="noopener" hidden>Open in Google Maps ↗</a>
+          <div class="admin-heading" id="heading-controls" hidden>
+            <label for="street-heading">Camera direction: <b id="heading-label">0° N</b>
+              <input id="street-heading" type="range" min="0" max="359" step="1" value="0"
+                oninput="previewHeading(this.value)" onchange="previewHeading(this.value, true)">
+            </label>
+            <button class="btn alt" type="button" onclick="saveHeading()">Save direction</button>
+          </div>
         </div>
       </div>
       <div class="location-content" id="tab-photo" role="tabpanel" aria-labelledby="tab-photo-button" hidden>
@@ -683,11 +688,13 @@
       if (csvBtn) csvBtn.href = `${B}/readings?hours=${chartRangeHours}&limit=10000&format=csv`;
 
       if (!map) {
-        map = L.map('map').setView([s.lat, s.lon], 16);
-        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          attribution: '&copy; OpenStreetMap contributors'
-        }).addTo(map);
-        L.marker([s.lat, s.lon]).addTo(map);
+        map = L.map('map').setView([s.lat, s.lon], 18);
+        addBaseLayers(map, 'satellite');
+        addLocateButton(map, (la, lo) => {
+          const meters = Math.round(map.distance([la, lo], [s.lat, s.lon]));
+          toast(meters < 1000 ? `You are about ${meters} m from this drain.` : `You are about ${(meters / 1000).toFixed(1)} km from this drain.`);
+        }, 'How far am I from this drain?');
+        L.marker([s.lat, s.lon]).bindTooltip(esc(s.name)).addTo(map);
       }
     }
 
@@ -795,30 +802,58 @@
       if (tab === 'street' && !streetViewLoaded) loadStreetView();
     }
 
+    let streetInfo = null;
+
+    function compass(deg) {
+      const names = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+      return names[Math.round(((deg % 360) + 360) % 360 / 45) % 8];
+    }
+
     async function loadStreetView() {
       streetViewLoaded = true;
-      $('streetview-note').textContent = 'Checking Street View availability…';
+      $('streetview-note').textContent = 'Loading Street View…';
       $('streetview-note').hidden = false;
       $('streetview-frame').hidden = true;
+      $('streetview-hint').hidden = true;
       try {
-        const result = await j(B + '/streetview');
-        if (!result.available) {
-          $('streetview-note').textContent = result.message || 'No Street View available here.';
+        streetInfo = await j(B + '/streetview');
+        if (streetInfo.openUrl) {
+          $('streetview-open').href = streetInfo.openUrl;
+          $('streetview-open').hidden = false;
+        }
+        if (!streetInfo.available) {
+          $('streetview-note').textContent = streetInfo.message || 'No Street View available here.';
           return;
         }
-        $('streetview-frame').src = result.embedUrl;
+        $('streetview-frame').src = streetInfo.embedUrl;
         $('streetview-frame').hidden = false;
         $('streetview-note').hidden = true;
+        $('streetview-hint').hidden = !streetInfo.keyless;
+        const h = Math.round(Number(streetInfo.heading) || 0);
+        $('street-heading').value = h;
+        $('heading-label').textContent = `${h}° ${compass(h)}`;
       } catch (error) {
         $('streetview-note').hidden = false;
         $('streetview-note').textContent = error.message;
       }
     }
 
+    // Shows the new direction right away (label while dragging, view when released) before saving.
+    function previewHeading(value, reload) {
+      const h = Number(value);
+      $('heading-label').textContent = `${h}° ${compass(h)}`;
+      if (!reload || !streetInfo || !streetInfo.embedUrl) return;
+      const url = streetInfo.keyless
+        ? streetInfo.embedUrl.replace(/cbp=12,[^,]*,/, `cbp=12,${h},`)
+        : streetInfo.embedUrl.replace(/heading=[^&]*/, `heading=${h}`);
+      $('streetview-frame').src = url;
+      if (streetInfo.openUrl) $('streetview-open').href = streetInfo.openUrl.replace(/heading=[^&]*/, `heading=${h}`);
+    }
+
     async function saveHeading() {
       const heading = Number($('street-heading').value);
       if (!Number.isFinite(heading) || heading < 0 || heading >= 360) {
-        toast('Heading must be between 0 and 359.99 degrees.');
+        toast('Heading must be between 0 and 359 degrees.');
         return;
       }
       try {
@@ -1007,7 +1042,10 @@
       try {
         const d = await j(B);
         show(d);
-        $('street-heading').value = d.site.heading ?? 0;
+        // Don't reset the slider while an admin is adjusting it (this runs on every refresh).
+        if (document.activeElement !== $('street-heading') && !streetViewLoaded) {
+          $('street-heading').value = Math.round(d.site.heading ?? 0);
+        }
         $('heading-controls').hidden = me.role !== 'admin';
         if (!streetViewLoaded) loadStreetView();
         window.currentSite = d.site;

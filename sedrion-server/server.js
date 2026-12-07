@@ -283,13 +283,58 @@ async function start() {
     }
   });
 
+  // Brute-force protection: 10 failed logins for one account, or 50 from one IP address (school
+  // Wi-Fi puts many people behind one IP), within 15 minutes locks that account/IP out for the
+  // rest of the window. A successful login clears the account counter.
+  const LOGIN_MAX_FAILS = 10;
+  const LOGIN_MAX_FAILS_PER_IP = 50;
+  const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+  const loginFails = new Map();
+
+  function loginFailKeys(req, username) {
+    return [`u:${String(username || '').trim().toLowerCase()}`, `ip:${req.ip}`];
+  }
+  function loginLockedFor(keys) {
+    const now = Date.now();
+    let wait = 0;
+    for (const key of keys) {
+      const entry = loginFails.get(key);
+      if (!entry) continue;
+      if (now - entry.first > LOGIN_WINDOW_MS) { loginFails.delete(key); continue; }
+      const limit = key.startsWith('ip:') ? LOGIN_MAX_FAILS_PER_IP : LOGIN_MAX_FAILS;
+      if (entry.count >= limit) wait = Math.max(wait, entry.first + LOGIN_WINDOW_MS - now);
+    }
+    return wait;
+  }
+  function recordLoginFail(keys) {
+    const now = Date.now();
+    for (const key of keys) {
+      const entry = loginFails.get(key);
+      if (!entry || now - entry.first > LOGIN_WINDOW_MS) loginFails.set(key, { count: 1, first: now });
+      else entry.count += 1;
+    }
+  }
+  setInterval(() => {
+    const now = Date.now();
+    for (const [key, entry] of loginFails) if (now - entry.first > LOGIN_WINDOW_MS) loginFails.delete(key);
+  }, 10 * 60 * 1000).unref();
+
   app.post('/api/login', async (req, res) => {
     const { username, password } = req.body;
+    const keys = loginFailKeys(req, username);
+    const waitMs = loginLockedFor(keys);
+    if (waitMs > 0) {
+      const minutes = Math.ceil(waitMs / 60000);
+      res.set('Retry-After', String(Math.ceil(waitMs / 1000)));
+      return res.status(429).json({ error: `Too many failed sign-in attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}, or use Forgot password.` });
+    }
     try {
       const user = await auth.verifyLogin(username, password);
       if (!user) {
+        recordLoginFail(keys);
         return res.status(401).json({ error: 'Invalid username or password' });
       }
+      loginFails.delete(keys[0]);
       // New session id on login (prevents session fixation).
       req.session.regenerate(regenErr => {
         if (regenErr) return res.status(500).json({ error: 'Login failed' });
@@ -783,11 +828,18 @@ async function start() {
       const site = await db.getSiteById(req.params.siteId);
       if (!site) return res.status(404).json({ error: 'Site not found' });
       const key = process.env.GOOGLE_MAPS_API_KEY;
+      const location = `${site.lat},${site.lon}`;
+      const heading = Number(site.heading ?? 0);
+      // Always offer a link that opens the full Street View in Google Maps (new tab).
+      const openUrl = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${Number(site.lat)},${Number(site.lon)}&heading=${heading}`;
+
       if (!key) {
-        return res.json({ available: false, status: 'NOT_CONFIGURED', message: 'Street View is not configured.' });
+        // No API key: use Google's keyless Street View embed. It can't tell us in advance whether
+        // imagery exists here, so the page explains what a blank/grey frame means.
+        const embedUrl = `https://www.google.com/maps?layer=c&cbll=${Number(site.lat)},${Number(site.lon)}&cbp=12,${heading},0,0,0&output=svembed`;
+        return res.json({ available: true, keyless: true, embedUrl, openUrl, heading });
       }
 
-      const location = `${site.lat},${site.lon}`;
       const metadataUrl = new URL('https://maps.googleapis.com/maps/api/streetview/metadata');
       metadataUrl.searchParams.set('location', location);
       metadataUrl.searchParams.set('key', key);
@@ -795,7 +847,7 @@ async function start() {
       if (!response.ok) throw new Error(`Street View metadata returned ${response.status}`);
       const metadata = await response.json();
       if (metadata.status !== 'OK') {
-        return res.json({ available: false, status: metadata.status, message: 'No Street View available here.' });
+        return res.json({ available: false, status: metadata.status, openUrl, message: 'Google has no Street View imagery at this exact spot. Try "Open in Google Maps" to look around nearby.' });
       }
 
       const embedUrl = new URL('https://www.google.com/maps/embed/v1/streetview');
@@ -803,7 +855,7 @@ async function start() {
       embedUrl.searchParams.set('location', location);
       embedUrl.searchParams.set('heading', String(site.heading ?? 0));
       embedUrl.searchParams.set('fov', '80');
-      res.json({ available: true, embedUrl: embedUrl.toString(), panoId: metadata.pano_id });
+      res.json({ available: true, keyless: false, embedUrl: embedUrl.toString(), openUrl, heading, panoId: metadata.pano_id });
     } catch (err) {
       console.error('[STREET VIEW ERROR]', err);
       res.status(502).json({ error: 'Could not check Street View availability.' });
@@ -998,26 +1050,52 @@ async function start() {
 
   app.post('/api/sites/:siteId/nodes', auth.requireAdmin, async (req, res) => {
     const { siteId } = req.params;
-    const { node_id, device_id, status } = req.body;
+    const { node_id, device_id, status, move } = req.body;
+    const cleanNodeId = String(node_id || '').trim();
 
-    if (!node_id) {
-      return res.status(400).json({ error: 'node_id (nodeTag) is required' });
+    if (!cleanNodeId) {
+      return res.status(400).json({ error: 'Sensor label is required (for example A1).' });
+    }
+    if (cleanNodeId.length > 80) {
+      return res.status(400).json({ error: 'Sensor label must be 80 characters or fewer.' });
     }
 
     try {
       const site = await db.getSiteById(siteId);
       if (!site) return res.status(404).json({ error: 'Site not found' });
 
+      // Registering an ID that already exists would silently move it to this site. Ask first.
+      const existing = await db.getNodeById(cleanNodeId);
+      if (existing && existing.site_id != null && String(existing.site_id) !== String(site.site_id) && move !== true) {
+        const currentSite = await db.getSiteById(existing.site_id);
+        return res.status(409).json({
+          error: `Sensor ${cleanNodeId} is already installed at ${currentSite ? currentSite.name : 'another site'}.`,
+          code: 'NODE_EXISTS',
+          current_site: currentSite ? { site_id: currentSite.site_id, name: currentSite.name } : null,
+        });
+      }
+
       const node = await db.createNode({
-        nodeId: node_id.trim(),
+        nodeId: cleanNodeId,
         deviceId: device_id ? parseInt(device_id, 10) : null,
         siteId,
         status: status || 'active'
       });
+      await db.forgetUnregisteredNode(cleanNodeId).catch(() => {});
       res.json(node);
     } catch (err) {
       console.error(err);
-      res.status(500).json({ error: 'Failed to create node', detail: err.message });
+      res.status(500).json({ error: 'Failed to register sensor.' });
+    }
+  });
+
+  // Sensors that are sending readings but haven't been registered to a site yet (last 24 h).
+  app.get('/api/nodes/unregistered', auth.requireAdmin, async (req, res) => {
+    try {
+      res.json(await db.getUnregisteredNodes());
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to load detected sensors.' });
     }
   });
 

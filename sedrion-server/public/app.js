@@ -142,3 +142,80 @@ async function who() {
   $('who').textContent = u.username + ' (' + u.role + ')';
   return u;
 }
+// ---------- Shared map helpers (Leaflet) ----------
+// Street / Satellite switch. Satellite uses Esri World Imagery (free, no API key) with road
+// and place labels on top, which makes drains, gutters and grates much easier to spot.
+function addBaseLayers(map, initial = 'street') {
+  const street = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors',
+  });
+  const imagery = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 19,
+    maxNativeZoom: 18,
+    attribution: 'Imagery &copy; Esri, Maxar, Earthstar Geographics',
+  });
+  const labels = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 19,
+    maxNativeZoom: 18,
+    pane: 'overlayPane',
+  });
+  const satellite = L.layerGroup([imagery, labels]);
+  const layers = { Street: street, Satellite: satellite };
+  let saved = initial;
+  try { saved = localStorage.getItem('sedrion-map-layer') || initial; } catch { /* storage unavailable */ }
+  (saved === 'satellite' ? satellite : street).addTo(map);
+  L.control.layers(layers, null, { position: 'topright', collapsed: false }).addTo(map);
+  map.on('baselayerchange', e => {
+    try { localStorage.setItem('sedrion-map-layer', e.name === 'Satellite' ? 'satellite' : 'street'); } catch { /* ignore */ }
+  });
+  L.control.scale({ imperial: false }).addTo(map);
+  return layers;
+}
+
+// "Show my location" button. onFound(lat, lon, accuracyMeters) is optional.
+function addLocateButton(map, onFound, title = 'Show my location') {
+  const Control = L.Control.extend({
+    options: { position: 'topleft' },
+    onAdd() {
+      const box = L.DomUtil.create('div', 'leaflet-bar');
+      const btn = L.DomUtil.create('a', 'map-locate-btn', box);
+      btn.href = '#';
+      btn.title = title;
+      btn.setAttribute('role', 'button');
+      btn.setAttribute('aria-label', title);
+      btn.innerHTML = '&#9678;';
+      L.DomEvent.disableClickPropagation(box);
+      L.DomEvent.on(btn, 'click', e => {
+        L.DomEvent.preventDefault(e);
+        locateUser(map, onFound);
+      });
+      return box;
+    },
+  });
+  map.addControl(new Control());
+}
+
+let userLocationLayer = null;
+function locateUser(map, onFound) {
+  if (!navigator.geolocation) {
+    toast('This browser cannot share its location.');
+    return;
+  }
+  toast('Finding your location…');
+  navigator.geolocation.getCurrentPosition(pos => {
+    const { latitude: lat, longitude: lon, accuracy } = pos.coords;
+    if (userLocationLayer) userLocationLayer.remove();
+    userLocationLayer = L.layerGroup([
+      L.circle([lat, lon], { radius: accuracy, color: '#3182ce', weight: 1, fillOpacity: .12, interactive: false }),
+      L.circleMarker([lat, lon], { radius: 6, color: '#fff', weight: 2, fillColor: '#3182ce', fillOpacity: 1 })
+        .bindTooltip('You are here'),
+    ]).addTo(map);
+    map.setView([lat, lon], Math.max(map.getZoom(), 17));
+    if (onFound) onFound(lat, lon, accuracy);
+  }, err => {
+    toast(err.code === 1
+      ? 'Location permission was denied. Allow location access for this site in your browser.'
+      : 'Could not get your location. Try again outdoors or with Wi-Fi on.');
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+}

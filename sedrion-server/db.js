@@ -239,6 +239,58 @@ async function createNode({ nodeId, deviceId = null, siteId, status = 'active' }
   return result.rows[0];
 }
 
+// ---------- Detected-but-unregistered sensors ----------
+let unregisteredTableReady = null;
+function ensureUnregisteredTable() {
+  if (!unregisteredTableReady) {
+    unregisteredTableReady = pool.query(`
+      CREATE TABLE IF NOT EXISTS unregistered_nodes (
+        node_id TEXT PRIMARY KEY,
+        device_id INT,
+        last_tof_mm DOUBLE PRECISION,
+        battery_mv DOUBLE PRECISION,
+        rssi INT,
+        packet_count INT NOT NULL DEFAULT 1,
+        first_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`).catch(err => { unregisteredTableReady = null; throw err; });
+  }
+  return unregisteredTableReady;
+}
+
+async function noteUnregisteredNode({ nodeId, deviceId = null, tofMm = null, batteryMv = null, rssi = null }) {
+  if (!nodeId) return;
+  await ensureUnregisteredTable();
+  await pool.query(
+    `INSERT INTO unregistered_nodes (node_id, device_id, last_tof_mm, battery_mv, rssi)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (node_id) DO UPDATE SET
+       device_id = COALESCE(EXCLUDED.device_id, unregistered_nodes.device_id),
+       last_tof_mm = EXCLUDED.last_tof_mm,
+       battery_mv = COALESCE(EXCLUDED.battery_mv, unregistered_nodes.battery_mv),
+       rssi = EXCLUDED.rssi,
+       packet_count = unregistered_nodes.packet_count + 1,
+       last_seen = NOW()`,
+    [String(nodeId).slice(0, 80), deviceId, tofMm, batteryMv, rssi]
+  );
+}
+
+async function getUnregisteredNodes() {
+  await ensureUnregisteredTable();
+  const result = await pool.query(
+    `SELECT u.* FROM unregistered_nodes u
+     LEFT JOIN nodes n ON n.node_id = u.node_id AND n.site_id IS NOT NULL
+     WHERE n.node_id IS NULL AND u.last_seen > NOW() - INTERVAL '24 hours'
+     ORDER BY u.last_seen DESC`
+  );
+  return result.rows;
+}
+
+async function forgetUnregisteredNode(nodeId) {
+  await ensureUnregisteredTable();
+  await pool.query('DELETE FROM unregistered_nodes WHERE node_id = $1', [nodeId]);
+}
+
 async function getNodeById(nodeId) {
   const result = await pool.query('SELECT * FROM nodes WHERE node_id = $1', [nodeId]);
   return result.rows[0];
@@ -323,6 +375,11 @@ async function insertReading({ nodeId, deviceId = null, packetId, tofMm, rain, b
 
   if (!siteId) {
     console.error(`No site registered for node ${nodeId} — reading discarded`);
+    // Remember it so the "Add sensor" page can offer it for one-click registration.
+    if (!isTest) {
+      await noteUnregisteredNode({ nodeId, deviceId, tofMm, batteryMv, rssi })
+        .catch(err => console.error('[unregistered node]', err.message));
+    }
     return null;
   }
 
@@ -675,7 +732,7 @@ async function completeAssignment(assignmentId, userId, isAdmin = false) {
 }
 
 module.exports = {
-  pool, query, getUserById, activateUser, setActivationCode, updateUserPassword, deleteUser,
+  pool, query, getUserById, noteUnregisteredNode, getUnregisteredNodes, forgetUnregisteredNode, activateUser, setActivationCode, updateUserPassword, deleteUser,
   updateUserRole, getAllUsers, getNtfyTopics, getUserByUsername, getUserByEmail, createUser, syncCleanerForUser, findUserForCleaner,
   createSite, getAllSites, getSiteById, updateSite, updateSiteHeading, deleteSite, updateSiteImage,
   createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite, tareNode,

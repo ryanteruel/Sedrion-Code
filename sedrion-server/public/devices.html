@@ -58,6 +58,11 @@
         <li class="setup-step" id="step-5">Set the sensor baseline.</li>
       </ol>
       <form id="register-form" onsubmit="registerSensor(event)">
+        <div id="detected-box" hidden>
+          <h3 style="margin:.2rem 0">Detected sensors waiting to be registered</h3>
+          <p class="mute" style="margin:.1rem 0 0;font-size:.85rem">These are sending readings but aren't assigned to a site yet. Pick one to fill in its label.</p>
+          <div class="detected-list" id="detected-list"></div>
+        </div>
         <label for="setup-site">Site</label><select id="setup-site" required></select>
         <label for="setup-node">Sensor label</label><input id="setup-node" required maxlength="80" placeholder="For example A1">
         <label for="setup-device">Device ID (optional)</label><input id="setup-device" type="number" min="0" step="1">
@@ -76,7 +81,7 @@
   <div class="toast" id="toast"></div>
   <script src="/app.js"></script>
   <script>
-    let nodes = [], sites = [], setupNodeId = null, poweredOn = false;
+    let nodes = [], sites = [], setupNodeId = null, poweredOn = false, firstReadingTimer = null;
 
     function latestSeen(node) {
       return [node.last_seen, node.latest_reading_time].filter(Boolean)
@@ -157,16 +162,42 @@
           `<option value="${site.site_id}">${esc(site.name)}</option>`
         ).join('');
         if (!sites.length) $('setup-site').innerHTML = '<option value="">Add a site before registering a sensor</option>';
+        const wanted = new URLSearchParams(location.search).get('site');
+        if (wanted && sites.some(site => String(site.site_id) === wanted)) $('setup-site').value = wanted;
       } catch (error) {
         toast(error.message);
       }
+      loadDetected();
       $('setup-panel').scrollIntoView({ behavior: 'smooth' });
+    }
+
+    async function loadDetected() {
+      try {
+        const detected = await j('/api/nodes/unregistered');
+        $('detected-box').hidden = !detected.length;
+        $('detected-list').innerHTML = detected.map(d => `
+          <div class="detected-item">
+            <span><b>${esc(d.node_id)}</b>${d.device_id != null ? ` · device ${esc(d.device_id)}` : ''}
+              <span class="mute"> · ${d.last_tof_mm != null ? esc(Math.round(d.last_tof_mm)) + ' mm · ' : ''}seen ${esc(relativeTime(d.last_seen))}</span></span>
+            <button class="btn alt" type="button" data-node="${esc(d.node_id)}" data-device="${d.device_id ?? ''}">Use this sensor</button>
+          </div>`).join('');
+        $('detected-list').querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => {
+          $('setup-node').value = btn.dataset.node;
+          $('setup-device').value = btn.dataset.device;
+          $('setup-site').focus();
+          toast(`Filled in ${btn.dataset.node}. Choose its site and press Register sensor.`);
+        }));
+      } catch {
+        $('detected-box').hidden = true;
+      }
     }
 
     function closeSetup() {
       $('setup-panel').hidden = true;
       setupNodeId = null;
       poweredOn = false;
+      clearInterval(firstReadingTimer);
+      firstReadingTimer = null;
     }
 
     async function registerSensor(event) {
@@ -174,11 +205,24 @@
       const siteId = $('setup-site').value;
       if (!siteId) return toast('Add a site before registering a sensor.');
       const deviceId = $('setup-device').value;
+      const body = {
+        node_id: $('setup-node').value.trim(),
+        device_id: deviceId ? Number(deviceId) : null,
+      };
       try {
-        const node = await j(`/api/sites/${encodeURIComponent(siteId)}/nodes`, {
-          node_id: $('setup-node').value.trim(),
-          device_id: deviceId ? Number(deviceId) : null,
-        });
+        let node;
+        const url = `/api/sites/${encodeURIComponent(siteId)}/nodes`;
+        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 409 && data.code === 'NODE_EXISTS') {
+          const target = $('setup-site').selectedOptions[0]?.textContent || 'this site';
+          if (!confirm(`${data.error}\n\nMove it to ${target}? Its new readings will count for ${target}.`)) return;
+          node = await j(url, { ...body, move: true });
+        } else if (!res.ok) {
+          throw new Error(data.error || res.statusText);
+        } else {
+          node = data;
+        }
         setupNodeId = node.node_id;
         $('register-form').hidden = true;
         $('setup-progress').hidden = false;
@@ -186,9 +230,31 @@
         $('setup-message').textContent = `Sensor ${node.node_id} registered. Power it on, then wait for its first report.`;
         await loadDevices();
         renderSetupProgress();
+        startFirstReadingWatch();
       } catch (error) {
         toast(error.message);
       }
+    }
+
+    // Checks for the first reading every 5 s for up to 10 minutes, so nobody has to keep clicking.
+    function startFirstReadingWatch() {
+      clearInterval(firstReadingTimer);
+      const started = Date.now();
+      firstReadingTimer = setInterval(async () => {
+        if (!setupNodeId || Date.now() - started > 10 * 60 * 1000) {
+          clearInterval(firstReadingTimer);
+          firstReadingTimer = null;
+          return;
+        }
+        await loadDevices();
+        renderSetupProgress();
+        const node = nodes.find(item => item.node_id === setupNodeId);
+        if (node && node.latest_reading_time) {
+          clearInterval(firstReadingTimer);
+          firstReadingTimer = null;
+          toast(`First reading from ${setupNodeId} received.`);
+        }
+      }, 5000);
     }
 
     function confirmPowerOn() {
@@ -221,6 +287,7 @@
         $('setup-message').textContent = poweredOn
           ? `Sensor ${setupNodeId} is registered and powered on. Waiting for a first reading.`
           : `Sensor ${setupNodeId} is registered. Power it on to begin receiving readings.`;
+        if (firstReadingTimer) $('setup-message').textContent += ' Checking automatically every 5 seconds…';
       }
     }
 
@@ -253,6 +320,8 @@
         $('page-error').textContent = error.message;
       }
       await loadDevices();
+      // Coming from "Register its sensor now?" after adding a site.
+      if (new URLSearchParams(location.search).get('site')) openSetup();
     })();
   </script>
 </body>

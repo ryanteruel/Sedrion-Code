@@ -159,6 +159,8 @@
     }
     .coord-pill {
       display: flex;
+      flex-wrap: wrap;
+      gap: .3rem .8rem;
       justify-content: space-between;
       align-items: center;
       background: var(--pill-bg);
@@ -285,19 +287,23 @@
     <form class="panel modal map-modal" onsubmit="save(event)">
       <h2 style="margin-top:0">Pin new drain site</h2>
       <p class="mute" style="margin-top:-.4rem;font-size:.9rem">
-        Search a street/landmark or click anywhere on the map to drop and drag the pin.
+        Search a street or landmark, paste coordinates, use your GPS on site, or click the map. Drag the pin to fine-tune. Satellite view helps you find the exact grate.
       </p>
 
       <div class="search-bar">
-        <input id="q" type="text" placeholder="Search location (e.g. Alabang-Zapote Rd, Muntinlupa)">
+        <input id="q" type="text" placeholder="Search place or paste coordinates (e.g. 14.4172, 121.0410)"
+          onkeydown="if (event.key === 'Enter') { event.preventDefault(); searchPlace(); }">
         <button type="button" class="btn alt" onclick="searchPlace()">Find</button>
+        <button type="button" class="btn alt" onclick="locateUser(pickMap, (la, lo, acc) => { setPin(la, lo, true); toast('Pinned at your GPS position (accurate to about ' + Math.round(acc) + ' m). Drag to adjust.'); })" title="Drop the pin at your current GPS position">My location</button>
       </div>
+      <ul class="search-results" id="search-results" hidden></ul>
 
       <div id="pick-map"></div>
 
       <div class="coord-pill">
         <span><b>Pinned Coordinates:</b> <span id="coord-lbl">Click map to select</span></span>
         <span class="mute" id="geo-status"></span>
+        <a id="pin-street-link" target="_blank" rel="noopener" hidden>Check Street View ↗</a>
       </div>
 
       <input type="hidden" id="la" required>
@@ -319,7 +325,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
   <script src="/app.js"></script>
   <script>
-    let me, pickMap, pickMarker, overviewMap, overviewMarkers;
+    let me, pickMap, pickMarker, overviewMap, overviewMarkers, overviewFitted = false;
     let DATA_STALE_HOURS = 24;
 
     function batText(mv) {
@@ -429,34 +435,73 @@
       if (!window.L) return;
       if (!overviewMap) {
         overviewMap = L.map('sites-map').setView([14.413, 121.049], 12);
-        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          attribution: '&copy; OpenStreetMap contributors'
-        }).addTo(overviewMap);
+        addBaseLayers(overviewMap);
+        addLocateButton(overviewMap);
         overviewMarkers = L.featureGroup().addTo(overviewMap);
+        const legend = L.control({ position: 'bottomright' });
+        legend.onAdd = () => {
+          const box = L.DomUtil.create('div', 'map-legend');
+          box.id = 'map-legend';
+          return box;
+        };
+        legend.addTo(overviewMap);
+      }
+      const fill = Number(window.sedrionThresholds?.fill_threshold ?? 80);
+      const warn = Number(window.sedrionThresholds?.warn_threshold ?? 50);
+      const legendBox = $('map-legend');
+      if (legendBox) {
+        legendBox.innerHTML = `<i style="background:${mapColor('ok')}"></i>Below ${warn}%<br>`
+          + `<i style="background:${mapColor('warn')}"></i>${warn}–${fill - 1}%<br>`
+          + `<i style="background:${mapColor('bad')}"></i>${fill}%+ needs clearing<br>`
+          + `<i style="background:${mapColor('none')}"></i>No fresh reading`;
       }
       overviewMarkers.clearLayers();
       if (!details.length) return;
       details.forEach(d => {
         const state = siteState(d);
-        const color = state.fresh ? tone(state.percent).c : '#718096';
+        const kind = !state.fresh ? 'none' : state.code === 'needs' ? 'bad' : state.code === 'getting' ? 'warn' : 'ok';
+        const color = mapColor(kind);
         const label = state.fresh
           ? `${Math.round(state.percent)}% full — ${state.code === 'needs' ? 'Needs clearing' : state.code === 'getting' ? 'Getting full' : 'Normal'}`
           : state.code === 'awaiting' ? 'Awaiting first reading' : 'Unknown · No fresh reading';
-        L.circleMarker([d.site.lat, d.site.lon], {
-          radius: 9,
-          color,
+        const lastSeen = d.latest && d.latest.time ? relativeTime(d.latest.time) : 'never';
+        const nav = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(d.site.lat)},${encodeURIComponent(d.site.lon)}`;
+        const marker = L.circleMarker([d.site.lat, d.site.lon], {
+          radius: kind === 'bad' ? 12 : 9,
+          color: '#ffffff',
           fillColor: color,
-          fillOpacity: .85,
+          fillOpacity: .95,
           weight: 2,
         })
-          .bindPopup(`<a href="/site.html?id=${encodeURIComponent(d.site.site_id)}"><strong>${esc(d.site.name)}</strong></a><br>${esc(label)}`)
-          .addTo(overviewMarkers);
+          .bindPopup(`<a href="/site.html?id=${encodeURIComponent(d.site.site_id)}"><strong>${esc(d.site.name)}</strong></a>`
+            + `<br>${esc(label)}<br><span style="color:#718096">Last reading: ${esc(lastSeen)}</span>`
+            + `<br><a href="${nav}" target="_blank" rel="noopener">Directions</a>`);
+        // Always-visible fill % so the map can be read at a glance without clicking.
+        if (state.fresh) {
+          marker.bindTooltip(`${Math.round(state.percent)}%`, {
+            permanent: true, direction: 'right', offset: [8, 0], className: 'fill-label',
+          });
+        }
+        marker.addTo(overviewMarkers);
       });
-      if (details.length === 1) {
-        overviewMap.setView([details[0].site.lat, details[0].site.lon], 15);
-      } else {
-        overviewMap.fitBounds(overviewMarkers.getBounds().pad(0.15));
+      if (!overviewFitted) {
+        overviewFitted = true;
+        if (details.length === 1) {
+          overviewMap.setView([details[0].site.lat, details[0].site.lon], 16);
+        } else {
+          overviewMap.fitBounds(overviewMarkers.getBounds().pad(0.15), { maxZoom: 17 });
+        }
       }
+    }
+
+    // Leaflet draws SVG, which can't use CSS variables, so resolve the theme colours to real values.
+    function mapColor(kind) {
+      const css = getComputedStyle(document.documentElement);
+      const pick = (name, fallback) => (css.getPropertyValue(name) || '').trim() || fallback;
+      return kind === 'bad' ? pick('--bad', '#ad321f')
+        : kind === 'warn' ? '#d69e2e'
+          : kind === 'ok' ? pick('--ok', '#236244')
+            : '#718096';
     }
 
     const previousReadingTimes = new Map();
@@ -744,9 +789,14 @@
       // Default center: Muntinlupa / Alabang
       const startLat = 14.4130, startLon = 121.0490;
       pickMap = L.map('pick-map').setView([startLat, startLon], 15);
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap contributors'
-      }).addTo(pickMap);
+      addBaseLayers(pickMap);
+      addLocateButton(pickMap, (la, lo) => setPin(la, lo, true), 'Pin my current location');
+      // Show existing sites as small grey dots so new pins don't duplicate them.
+      (window.currentSiteDetails || []).forEach(d => {
+        L.circleMarker([d.site.lat, d.site.lon], { radius: 5, color: '#fff', weight: 1, fillColor: '#718096', fillOpacity: .9 })
+          .bindTooltip(esc(d.site.name))
+          .addTo(pickMap);
+      });
 
       pickMap.on('click', e => setPin(e.latlng.lat, e.latlng.lng, true));
     }
@@ -758,6 +808,12 @@
       $('la').value = lat.toFixed(6);
       $('lo').value = lon.toFixed(6);
       $('coord-lbl').textContent = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+      const streetLink = $('pin-street-link');
+      streetLink.href = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${lat.toFixed(6)},${lon.toFixed(6)}`;
+      streetLink.hidden = false;
+      const nearby = (window.currentSiteDetails || []).find(d => pickMap.distance([lat, lon], [d.site.lat, d.site.lon]) < 15);
+      if (nearby) $('e').textContent = `Heads up: "${nearby.site.name}" is already pinned within 15 m of this spot.`;
+      else if ($('e').textContent.startsWith('Heads up')) $('e').textContent = '';
 
       if (!pickMarker) {
         pickMarker = L.marker([lat, lon], { draggable: true }).addTo(pickMap);
@@ -796,36 +852,63 @@
       }
     }
 
+    // Accepts "14.4172, 121.0410", "14.4172 121.0410" or a Google Maps URL containing @lat,lon.
+    function parseCoords(text) {
+      const m = text.match(/(-?\d{1,2}\.\d+)\s*[, ]\s*(-?\d{1,3}\.\d+)/);
+      if (!m) return null;
+      const lat = parseFloat(m[1]), lon = parseFloat(m[2]);
+      return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
+    }
+
+    function goToResult(hit) {
+      $('search-results').hidden = true;
+      pickMap.setView([hit.lat, hit.lon], 18);
+      setPin(hit.lat, hit.lon, true);
+    }
+
+    function showResults(results) {
+      const list = $('search-results');
+      list.innerHTML = results.map((r, i) =>
+        `<li><button type="button" data-i="${i}">${esc(r.label)}</button></li>`).join('');
+      list.hidden = false;
+      list.querySelectorAll('button').forEach(btn =>
+        btn.addEventListener('click', () => goToResult(results[Number(btn.dataset.i)])));
+    }
+
     async function searchPlace() {
       const query = $('q').value.trim();
       if (!query) return;
-      const cacheKey = `q:${query.toLowerCase()}`;
-      if (nominatimCache.has(cacheKey)) {
-        const hit = nominatimCache.get(cacheKey);
-        if (!hit) {
-          $('geo-status').textContent = 'No match found';
-          return;
-        }
-        pickMap.setView([hit.lat, hit.lon], 17);
-        await setPin(hit.lat, hit.lon, true);
+      const coords = parseCoords(query);
+      if (coords) {
+        goToResult(coords);
         return;
       }
-      $('geo-status').textContent = 'Searching…';
-      try {
-        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(query)}`);
-        const results = await res.json();
-        if (!results.length) {
-          nominatimCache.set(cacheKey, null);
-          $('geo-status').textContent = 'No match found';
+      const cacheKey = `q:${query.toLowerCase()}`;
+      let results = nominatimCache.get(cacheKey);
+      if (!results) {
+        $('geo-status').textContent = 'Searching…';
+        try {
+          // Prefer results in the Philippines, near the current map view.
+          const b = pickMap.getBounds().pad(2);
+          const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&countrycodes=ph`
+            + `&viewbox=${b.getWest()},${b.getNorth()},${b.getEast()},${b.getSouth()}&q=${encodeURIComponent(query)}`;
+          const res = await fetch(url, { headers: { 'Accept-Language': 'en' } });
+          const raw = await res.json();
+          results = raw.map(r => ({ lat: parseFloat(r.lat), lon: parseFloat(r.lon), label: r.display_name }));
+          nominatimCache.set(cacheKey, results);
+        } catch {
+          $('geo-status').textContent = 'Search failed. Check your connection.';
           return;
         }
-        const hit = { lat: parseFloat(results[0].lat), lon: parseFloat(results[0].lon) };
-        nominatimCache.set(cacheKey, hit);
-        pickMap.setView([hit.lat, hit.lon], 17);
-        await setPin(hit.lat, hit.lon, true);
-      } catch {
-        $('geo-status').textContent = 'Search failed';
       }
+      if (!results.length) {
+        $('geo-status').textContent = 'No match found. Try a nearby landmark or paste coordinates.';
+        $('search-results').hidden = true;
+        return;
+      }
+      $('geo-status').textContent = results.length > 1 ? 'Pick a result' : '';
+      if (results.length === 1) goToResult(results[0]);
+      else showResults(results);
     }
 
     function dlg(o) {
@@ -843,15 +926,26 @@
         return;
       }
       try {
-        await j('/api/sites', {
+        const site = await j('/api/sites', {
           name: $('n').value.trim(),
           lat: parseFloat($('la').value),
           lon: parseFloat($('lo').value)
         });
         dlg(false);
         $('n').value = '';
-        toast('Site added.');
-        load();
+        $('q').value = '';
+        $('search-results').hidden = true;
+        if (pickMarker) { pickMarker.remove(); pickMarker = null; }
+        $('la').value = ''; $('lo').value = '';
+        $('coord-lbl').textContent = 'Click map to select';
+        $('pin-street-link').hidden = true;
+        overviewFitted = false;
+        await load();
+        if (site && site.site_id && confirm(`Site "${site.name}" added. Register its sensor now?`)) {
+          location.href = `/devices.html?site=${encodeURIComponent(site.site_id)}`;
+        } else {
+          toast('Site added.');
+        }
       } catch (x) {
         $('e').textContent = x.message;
       }
@@ -892,4 +986,4 @@
     })();
   </script>
 </body>
-</html>
+</html>
