@@ -239,6 +239,14 @@ async function createNode({ nodeId, deviceId = null, siteId, status = 'active' }
   return result.rows[0];
 }
 
+// Indexes the dashboard relies on. Safe to run on every start (IF NOT EXISTS).
+// sensor_readings grows by ~17,000 rows per node per day (one reading every 5 s); without the
+// node_id index, "latest reading per sensor" scans the whole table and the pages get slower daily.
+async function ensureIndexes() {
+  await pool.query('CREATE INDEX IF NOT EXISTS sensor_readings_node_time_idx ON sensor_readings (node_id, time DESC)');
+  await pool.query('CREATE INDEX IF NOT EXISTS sensor_readings_site_time_idx ON sensor_readings (site_id, time DESC)');
+}
+
 // ---------- Detected-but-unregistered sensors ----------
 let unregisteredTableReady = null;
 function ensureUnregisteredTable() {
@@ -732,7 +740,7 @@ async function completeAssignment(assignmentId, userId, isAdmin = false) {
 }
 
 module.exports = {
-  pool, query, getUserById, noteUnregisteredNode, getUnregisteredNodes, forgetUnregisteredNode, activateUser, setActivationCode, updateUserPassword, deleteUser,
+  pool, query, getUserById, ensureIndexes, noteUnregisteredNode, getUnregisteredNodes, forgetUnregisteredNode, activateUser, setActivationCode, updateUserPassword, deleteUser,
   updateUserRole, getAllUsers, getNtfyTopics, getUserByUsername, getUserByEmail, createUser, syncCleanerForUser, findUserForCleaner,
   createSite, getAllSites, getSiteById, updateSite, updateSiteHeading, deleteSite, updateSiteImage,
   createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite, tareNode,

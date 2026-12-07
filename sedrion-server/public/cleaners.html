@@ -50,8 +50,8 @@
     <section class="panel table-wrap">
       <h2>Saved contacts</h2>
       <table>
-        <thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Actions</th></tr></thead>
-        <tbody id="cleaner-rows"><tr><td colspan="4">Loading contacts…</td></tr></tbody>
+        <thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Sees jobs in app?</th><th>Actions</th></tr></thead>
+        <tbody id="cleaner-rows"><tr><td colspan="5">Loading contacts…</td></tr></tbody>
       </table>
     </section>
   </main>
@@ -84,15 +84,48 @@
       $('email').value = u.email || (u.username && u.username.includes('@') ? u.username : '');
     }
 
+    // Same matching rule the server uses to show assigned sites on a cleaner's dashboard:
+    // contact email = account email/username, or contact name = account full name/username.
+    function linkedAccount(cleaner) {
+      const email = (cleaner.email || '').toLowerCase();
+      const name = (cleaner.name || '').trim().toLowerCase();
+      return accounts.find(u =>
+        (email && (email === (u.email || '').toLowerCase() || email === (u.username || '').toLowerCase())) ||
+        (name && (name === (u.full_name || '').trim().toLowerCase() || name === (u.username || '').toLowerCase())));
+    }
+
     async function loadCleaners() {
       try {
-        cleaners = await j('/api/cleaners');
-        $('cleaner-rows').innerHTML = cleaners.map(cleaner => `<tr>
+        // IDs arrive as text from the database; keep them as strings everywhere so lookups match.
+        cleaners = (await j('/api/cleaners')).map(c => ({ ...c, cleaner_id: String(c.cleaner_id) }));
+        $('cleaner-rows').innerHTML = cleaners.map(cleaner => {
+          const acct = linkedAccount(cleaner);
+          const linked = acct
+            ? `<span class="ok">Yes · ${esc(acct.username)}</span>`
+            : `<span class="mute" title="Assignments are still emailed/texted, but won't appear in the app. Use the same email as their account.">No login linked</span>`;
+          return `<tr>
           <td>${esc(cleaner.name)}</td><td>${esc(cleaner.phone || '—')}</td><td>${esc(cleaner.email || '—')}</td>
+          <td>${linked}</td>
           <td><div class="actions">
-            <button class="btn alt" type="button" onclick="editCleaner(${cleaner.cleaner_id})">Edit</button>
+            <button class="btn alt" type="button" onclick="editCleaner('${esc(cleaner.cleaner_id)}')">Edit</button>
+            <button class="btn alt" type="button" onclick="removeCleaner('${esc(cleaner.cleaner_id)}')">Remove</button>
           </div></td>
-        </tr>`).join('') || '<tr><td colspan="4">No cleaner contacts yet.</td></tr>';
+        </tr>`;
+        }).join('') || '<tr><td colspan="5">No cleaner contacts yet.</td></tr>';
+      } catch (error) {
+        $('error').textContent = error.message;
+      }
+    }
+
+    async function removeCleaner(id) {
+      const cleaner = cleaners.find(item => item.cleaner_id === String(id));
+      if (!cleaner) return;
+      if (!confirm(`Remove ${cleaner.name} from saved contacts? Past clearing records are kept.`)) return;
+      try {
+        await j(`/api/cleaners/${encodeURIComponent(cleaner.cleaner_id)}`, null, 'DELETE');
+        if (editingId === cleaner.cleaner_id) resetForm();
+        toast('Cleaner contact removed.');
+        await loadCleaners();
       } catch (error) {
         $('error').textContent = error.message;
       }
@@ -116,16 +149,19 @@
     }
 
     function editCleaner(id) {
-      const cleaner = cleaners.find(item => item.cleaner_id === id);
+      const cleaner = cleaners.find(item => item.cleaner_id === String(id));
       if (!cleaner) return;
-      editingId = id;
-      $('name').value = cleaner.name;
-      $('phone').value = cleaner.phone;
+      editingId = cleaner.cleaner_id;
+      $('name').value = cleaner.name || '';
+      $('phone').value = cleaner.phone || '';
       $('email').value = cleaner.email || '';
-      $('form-title').textContent = 'Edit cleaner';
+      $('form-title').textContent = `Edit cleaner: ${cleaner.name}`;
       $('save-button').textContent = 'Save changes';
       $('cancel-button').hidden = false;
-      $('name').focus();
+      $('error').textContent = '';
+      // The form is at the top of the page; bring it into view so the click visibly does something.
+      $('form-title').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setTimeout(() => $('name').focus({ preventScroll: true }), 300);
     }
 
     function resetForm() {
@@ -142,7 +178,8 @@
     (async () => {
       const user = await who();
       if (user.role !== 'admin') return location.replace('/dashboard.html');
-      await Promise.all([loadCleaners(), loadAccountsPicker()]);
+      await loadAccountsPicker();   // accounts first, so the "Sees jobs in app?" column can match them
+      await loadCleaners();
     })();
   </script>
 </body>

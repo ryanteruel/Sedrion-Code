@@ -1063,7 +1063,7 @@
 
     async function openAssignModal() {
       try {
-        allCleaners = await j('/api/cleaners');
+        allCleaners = (await j('/api/cleaners')).map(c => ({ ...c, cleaner_id: String(c.cleaner_id) }));
         if (!allCleaners.length) return toast('Add a cleaner contact on the Cleaners page first.');
 
         selectedCleanerId = null;
@@ -1101,11 +1101,11 @@
         const thumb = `<div class="avatar-sm">${esc(initials)}</div>`;
 
         return `
-          <div class="cleaner-item ${u.cleaner_id === selectedCleanerId ? 'active' : ''}" onclick="selectCleaner(${u.cleaner_id})">
+          <div class="cleaner-item ${u.cleaner_id === selectedCleanerId ? 'active' : ''}" onclick="selectCleaner('${esc(u.cleaner_id)}')">
             ${thumb}
             <div style="min-width:0">
               <div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(displayName)}</div>
-              <div class="mute">${esc(u.phone)}${u.email ? ` · ${esc(u.email)}` : ''}</div>
+              <div class="mute">${esc(u.phone || 'No phone')}${u.email ? ` · ${esc(u.email)}` : ''}</div>
             </div>
           </div>`;
       }).join('');
@@ -1129,7 +1129,7 @@
         <strong style="font-size:1.1rem">${esc(displayName)}</strong>
         <span class="badge op" style="margin:.5rem 0">Cleaner contact</span>
         <div class="mute" style="margin-top:.2rem">
-          Phone: <strong>${esc(u.phone)}</strong>
+          Phone: <strong>${esc(u.phone || 'Not provided')}</strong>
         </div>
         <div class="mute" style="margin-top:.2rem">
           Email: <strong>${esc(u.email || 'Not provided')}</strong>

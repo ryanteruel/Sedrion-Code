@@ -319,6 +319,10 @@ async function start() {
     for (const [key, entry] of loginFails) if (now - entry.first > LOGIN_WINDOW_MS) loginFails.delete(key);
   }, 10 * 60 * 1000).unref();
 
+  // Tiny public endpoint for uptime monitors (cron-job.org / UptimeRobot) to keep the free
+  // Render instance awake. No login, no database work.
+  app.get('/healthz', (req, res) => res.type('text').send('ok'));
+
   app.post('/api/login', async (req, res) => {
     const { username, password } = req.body;
     const keys = loginFailKeys(req, username);
@@ -1208,6 +1212,9 @@ async function start() {
   }, 5 * 60 * 1000);
   if (typeof alertInterval.unref === 'function') alertInterval.unref();
   evaluateAlerts().catch(err => console.error('[ALERT CHECK ERROR]', err));
+  db.ensureIndexes()
+    .then(() => console.log('[db] indexes ready'))
+    .catch(err => console.error('[db] could not create indexes:', err.message));
   app.listen(PORT, () => console.log(`Sedrion server running on http://localhost:${PORT}`));
 }
 
