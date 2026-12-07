@@ -64,6 +64,7 @@ client.on('message', async (topic, message) => {
         rain: pick(d, 'rain') ?? 0,
         batteryMv,
         rssi: pick(d, 'rssi'),
+        mode: pick(d, 'mode'),
       });
       if (siteId) {
         await notifyReading({

@@ -1,7 +1,9 @@
 const db = require('./db');
+const { fullnessPercent, normaliseSettings } = require('./fullness');
 
-const MEASUREMENT_INTERVAL_MS = 10_000;
-const ALERT_THRESHOLD_PCT = 80; // matches dashboard's "Needs clearing" threshold
+// Routine measurement pushes go to every active user's topic, so keep them infrequent.
+// NTFY_MEASUREMENT_MINUTES=0 turns them off (threshold alerts still go out).
+const MEASUREMENT_INTERVAL_MS = Math.max(0, Number(process.env.NTFY_MEASUREMENT_MINUTES ?? 30)) * 60 * 1000;
 const lastMeasurementAt = new Map();
 const wasCritical = new Map();
 
@@ -32,22 +34,23 @@ async function sendToAllTopics({ title, message, priority = 'default', tags = ''
   }
 }
 
-function fillPercent(tofMm) {
-  // Same scale as public/app.js: 207 mm empty, 50 mm full unless site settings override it.
-  return Math.max(0, Math.min(100, (207 - tofMm) / (207 - 50) * 100));
-}
-
 async function notifyReading({ nodeId, siteId, tofMm, rain, batteryMv, mode }) {
   const now = Date.now();
-  const pct = fillPercent(Number(tofMm));
+  // Same calibration and thresholds as the dashboard (site full_mm, settings empty_mm/fill_threshold).
+  const [site, rawSettings] = await Promise.all([
+    db.getSiteById(siteId).catch(() => null),
+    db.getDashboardSettings().catch(() => ({})),
+  ]);
+  const settings = normaliseSettings(rawSettings);
+  const pct = fullnessPercent({ tof_mm: tofMm }, site || {}, settings.empty_mm);
+  if (pct == null) return;
   const level = Math.round(pct);
-  const critical = pct >= ALERT_THRESHOLD_PCT;
+  const critical = pct >= settings.fill_threshold;
   const previousCritical = wasCritical.get(nodeId) === true;
   wasCritical.set(nodeId, critical);
 
   if (critical && !previousCritical) {
     try {
-      const site = await db.getSiteById(siteId);
       await sendToAllTopics({
         title: 'Sedrion: drain needs clearing',
         message: `${site?.name || `Site ${siteId}`} — Node ${nodeId} has reached ${level}% full (ToF ${tofMm} mm).`,
@@ -59,11 +62,11 @@ async function notifyReading({ nodeId, siteId, tofMm, rain, batteryMv, mode }) {
     }
   }
 
+  if (!MEASUREMENT_INTERVAL_MS) return;
   if (now - (lastMeasurementAt.get(nodeId) || 0) < MEASUREMENT_INTERVAL_MS) return;
   lastMeasurementAt.set(nodeId, now);
 
   try {
-    const site = await db.getSiteById(siteId);
     const details = [
       `Node: ${nodeId}`,
       `ToF distance: ${tofMm} mm`,

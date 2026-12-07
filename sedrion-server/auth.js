@@ -43,23 +43,46 @@ async function updatePassword(userId, newPassword) {
   return db.updateUserPassword(userId, hash);
 }
 
-// Middleware: block access unless logged in
-function requireLogin(req, res, next) {
+const MIN_PASSWORD_LENGTH = 8;
+
+// Re-reads the user on every request so a role change, deactivation, or removal by an admin
+// takes effect immediately instead of when the 8-hour session cookie expires.
+async function loadCurrentUser(req, res) {
   if (!req.session.user) {
-    return res.status(401).json({ error: 'Not logged in' });
+    res.status(401).json({ error: 'Not logged in' });
+    return null;
   }
-  next();
+  const fresh = await db.getUserById(req.session.user.user_id);
+  if (!fresh || fresh.is_active === false) {
+    req.session.destroy(() => {});
+    res.status(401).json({ error: 'Your session has ended. Please sign in again.' });
+    return null;
+  }
+  req.session.user = { user_id: fresh.user_id, username: fresh.username, role: fresh.role };
+  return req.session.user;
+}
+
+// Middleware: block access unless logged in
+async function requireLogin(req, res, next) {
+  if (await loadCurrentUser(req, res)) next();
+}
+
+// Middleware: block access unless logged in with one of the given roles
+function requireRole(...roles) {
+  return async (req, res, next) => {
+    const user = await loadCurrentUser(req, res);
+    if (!user) return;
+    if (!roles.includes(user.role)) {
+      return res.status(403).json({ error: 'Your account role is not allowed to do this.' });
+    }
+    next();
+  };
 }
 
 // Middleware: block access unless logged in AND admin
-function requireAdmin(req, res, next) {
-  if (!req.session.user) {
-    return res.status(401).json({ error: 'Not logged in' });
-  }
-  if (req.session.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-  next();
-}
+const requireAdmin = requireRole('admin');
 
-module.exports = { registerUser, verifyLogin, updatePassword, requireLogin, requireAdmin };
+module.exports = {
+  MIN_PASSWORD_LENGTH, registerUser, verifyLogin, updatePassword,
+  requireLogin, requireRole, requireAdmin,
+};

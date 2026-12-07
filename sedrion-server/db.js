@@ -17,10 +17,6 @@ async function query(text, params) {
   return pool.query(text, params);
 }
 
-async function query(text, params) {
-  return pool.query(text, params);
-}
-
 // ---------- Users ----------
 async function updateUserRole(userId, newRole) {
   const result = await pool.query(
@@ -55,6 +51,14 @@ async function getUserByUsername(username) {
   const result = await pool.query(
     'SELECT * FROM users WHERE LOWER(username) = LOWER($1) OR LOWER(email) = LOWER($1)',
     [clean]
+  );
+  return result.rows[0];
+}
+
+async function getUserById(userId) {
+  const result = await pool.query(
+    'SELECT user_id, username, role, is_active FROM users WHERE user_id = $1',
+    [userId]
   );
   return result.rows[0];
 }
@@ -314,7 +318,7 @@ async function updateNodeTelemetry({ nodeId, deviceId = null, mode, batteryMv, m
 }
 
 // ---------- Sensor Readings ----------
-async function insertReading({ nodeId, deviceId = null, packetId, tofMm, rain, batteryMv = null, rssi, isTest = false }) {
+async function insertReading({ nodeId, deviceId = null, packetId, tofMm, rain, batteryMv = null, rssi, mode = null, isTest = false }) {
   const siteId = await getSiteIdForNode(nodeId);
 
   if (!siteId) {
@@ -333,7 +337,9 @@ async function insertReading({ nodeId, deviceId = null, packetId, tofMm, rain, b
       await updateNodeTelemetry({
         nodeId,
         deviceId,
-        mode: 'operational',
+        // Use the mode the node reported; null keeps the stored mode (COALESCE) instead of
+        // overwriting a dashboard "charging" switch with "operational" on every reading.
+        mode: mode === 'charging' || mode === 'operational' ? mode : null,
         batteryMv,
       });
       await verifyClearAfterReading(siteId, tofMm);
@@ -658,24 +664,18 @@ async function getPendingAssignmentsForUser(userId) {
   return result.rows;
 }
 
-async function updateSiteImage(siteId, imageUrl) {
-  const result = await pool.query(
-    `UPDATE sites SET image_url = $1 WHERE site_id = $2 RETURNING *`,
-    [imageUrl, siteId]
-  );
-  return result.rows[0];
-}
-async function completeAssignment(assignmentId) {
+// Admins can complete any assignment; everyone else only their own.
+async function completeAssignment(assignmentId, userId, isAdmin = false) {
   const result = await pool.query(
     `UPDATE assignments SET status = 'completed', completed_at = NOW()
-     WHERE id = $1 RETURNING *`,
-    [assignmentId]
+     WHERE id = $1 AND ($3::boolean OR assigned_to = $2) RETURNING *`,
+    [assignmentId, userId, isAdmin]
   );
   return result.rows[0];
 }
 
 module.exports = {
-  query, activateUser, setActivationCode, updateUserPassword, deleteUser,
+  pool, query, getUserById, activateUser, setActivationCode, updateUserPassword, deleteUser,
   updateUserRole, getAllUsers, getNtfyTopics, getUserByUsername, getUserByEmail, createUser, syncCleanerForUser, findUserForCleaner,
   createSite, getAllSites, getSiteById, updateSite, updateSiteHeading, deleteSite, updateSiteImage,
   createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite, tareNode,

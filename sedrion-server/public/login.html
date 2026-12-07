@@ -267,12 +267,7 @@
           </div>
         </div>
 
-        <label for="reg-role">Account Role</label>
-        <select id="reg-role" style="width:100%;margin:.3rem 0 .8rem">
-          <option value="cleaner">Cleaner (Field team)</option>
-          <option value="employee">Employee (Dashboard viewer)</option>
-          <option value="admin">Admin (Dashboard manager)</option>
-        </select>
+        <p class="field-hint">New accounts start as field-team cleaners. An admin can change your role after approving you.</p>
 
         <label for="reg-username">Username</label>
         <input id="reg-username" autocomplete="username" placeholder="juan.delacruz">
@@ -282,7 +277,7 @@
         <input id="em" type="email" autocomplete="email" placeholder="juan@example.com">
 
         <label for="p1">Password</label>
-        <input id="p1" type="password" autocomplete="new-password">
+        <input id="p1" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters">
 
         <label for="p2">Confirm Password</label>
         <input id="p2" type="password" autocomplete="new-password">
@@ -319,15 +314,15 @@
       <!-- Step 2: Enter 6-Digit Code -> Logs In -->
       <form id="fp-step2" hidden onsubmit="verifyForgotCode(event)">
         <p class="mute" style="margin:0 0 .8rem;font-size:.9rem;">
-          We sent your username and a 6-digit code to <strong id="fp-sent-to"></strong>. Enter the code below to log in.
+          We sent your username and a 6-digit code to <strong id="fp-sent-to"></strong>. Enter the code and choose a new password.
         </p>
         <label for="fp-code">6-Digit Code</label>
         <input id="fp-code" class="code-input" inputmode="numeric" maxlength="6" required placeholder="000000">
 
-        <label for="fp-newpass">New Password <span class="mute">(optional)</span></label>
-        <input id="fp-newpass" type="password" autocomplete="new-password" placeholder="Leave blank to keep current">
+        <label for="fp-newpass">New Password</label>
+        <input id="fp-newpass" type="password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters">
 
-        <button class="btn sub-btn" id="fp-verify-btn">Verify &amp; Log In</button>
+        <button class="btn sub-btn" id="fp-verify-btn">Reset Password &amp; Log In</button>
         <div style="text-align:center;margin-top:.6rem;">
           <a href="#" class="forgot-link" onclick="resetForgotModal(); return false;">Use a different email</a>
         </div>
@@ -410,6 +405,7 @@
         } else {
           const p1 = $('p1').value;
           const p2 = $('p2').value;
+          if (p1.length < 8) throw new Error('Password must be at least 8 characters.');
           if (p1 !== p2) throw new Error('Passwords do not match.');
           if (!$('agree').checked) throw new Error('Please check the agreement box.');
 
@@ -429,7 +425,6 @@
             body: JSON.stringify({
               first_name: $('fn').value.trim(),
               last_name: $('ln').value.trim(),
-              role: $('reg-role').value,
               username,
               email,
               password: p1
@@ -526,7 +521,7 @@
       } catch (x) {
         fpErr.textContent = x.message;
         btn.disabled = false;
-        btn.textContent = 'Verify & Log In';
+        btn.textContent = 'Reset Password & Log In';
       }
     }
   </script>

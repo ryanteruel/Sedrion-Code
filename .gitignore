@@ -3,3 +3,8 @@
 node_modules/
 *.sql
 !supabase/migrations/*.sql
+
+# Uploaded photos and multer temp files (use Supabase Storage in production)
+sedrion-server/public/uploads/*
+!sedrion-server/public/uploads/site_5_1794583388573.jfif
+sedrion-server/.upload-tmp/

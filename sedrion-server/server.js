@@ -9,7 +9,10 @@ for (const envPath of [path.join(__dirname, '..', '.env'), path.join(__dirname, 
 
 const express = require('express');
 const session = require('express-session');
+const PgSession = require('connect-pg-simple')(session);
 const db = require('./db');
+const storage = require('./storage');
+const { fullnessPercent, normaliseSettings } = require('./fullness');
 const auth = require('./auth');
 const mailer = require('./mailer');
 const sms = require('./sms');
@@ -29,16 +32,20 @@ const DASHBOARD_FILE = 'dashboard.html';
 const crypto = require('crypto');
 const multer = require('multer');
 
-const uploadDir = path.join(__dirname, 'public', 'uploads');
+const uploadDir = storage.uploadDir;
+const uploadTmpDir = path.join(__dirname, '.upload-tmp');   // outside public/, never served
 fs.mkdirSync(uploadDir, { recursive: true });
+fs.mkdirSync(uploadTmpDir, { recursive: true });
 
 const upload = multer({
-  dest: uploadDir,
+  dest: uploadTmpDir,
   limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB max per photo
 });
 
 
 app.use(session({
+  // Sessions live in Postgres so a Render restart doesn't log everyone out (and MemoryStore leaks).
+  store: new PgSession({ pool: db.pool, tableName: 'user_sessions', createTableIfMissing: true }),
   secret: process.env.SESSION_SECRET || 'dev-only-change-me',
   resave: false,
   saveUninitialized: false,
@@ -61,15 +68,6 @@ app.get('/', (req, res) => {
 app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 
 const PORT = process.env.PORT || 3000;
-
-function fullnessPercent(reading, site, defaultEmptyMm = 207) {
-  const distance = Number(reading && reading.tof_mm);
-  if (!reading || !Number.isFinite(distance) || distance < 0) return null;
-  const empty = Number(site.empty_mm ?? defaultEmptyMm ?? 207);
-  const full = Number(site.full_mm ?? 50);
-  if (empty <= full) return null;
-  return Math.max(0, Math.min(100, (empty - distance) / (empty - full) * 100));
-}
 
 function mapsLink(site) {
   return `https://www.google.com/maps/dir/?api=1&destination=${site.lat},${site.lon}`;
@@ -98,79 +96,77 @@ async function sendAdminAlert(settings, site, message, subject) {
 }
 
 async function evaluateAlerts() {
-  const rawSettings = await db.getDashboardSettings();
-  const settings = {
-    fill_threshold: Number(rawSettings.fill_threshold ?? 80),
-    warn_threshold: Number(rawSettings.warn_threshold ?? 50),
-    empty_mm: Number(rawSettings.empty_mm ?? 207),
-    silent_hours: Number(rawSettings.silent_hours ?? 24),
-    low_battery_mv: Number(rawSettings.low_battery_mv ?? 3150),
-    email_alerts_enabled: rawSettings.email_alerts_enabled === true,
-    sms_alerts_enabled: rawSettings.sms_alerts_enabled === true,
-    admin_email: rawSettings.admin_email || process.env.ADMIN_NOTIFICATION_EMAIL || null,
-    admin_phone: rawSettings.admin_phone || process.env.ADMIN_NOTIFICATION_PHONE || null,
-  };
+  const settings = normaliseSettings(await db.getDashboardSettings());
   if (!settings.email_alerts_enabled && !settings.sms_alerts_enabled) return;
 
-  for (const { site, latest, nodes } of await db.getAlertCandidates()) {
-    const readingPercent = fullnessPercent(latest, site, settings.empty_mm);
-    const latestIsFresh = latest && Date.now() - new Date(latest.time).getTime() <= settings.silent_hours * 3600000;
-    const fillKey = `${site.site_id}:fill`;
-    if (latestIsFresh && readingPercent != null && readingPercent >= settings.fill_threshold) {
-      if (await db.claimAlert(fillKey, site.site_id, 'fill', 24)) {
+  // One failing site (e.g. an SMTP hiccup) must not stop the remaining sites from being checked.
+  for (const candidate of await db.getAlertCandidates()) {
+    try {
+      await evaluateSiteAlerts(settings, candidate);
+    } catch (err) {
+      console.error(`[ALERT CHECK ERROR] site ${candidate.site && candidate.site.site_id}:`, err.message || err);
+    }
+  }
+}
+
+async function evaluateSiteAlerts(settings, { site, latest, nodes }) {
+  const readingPercent = fullnessPercent(latest, site, settings.empty_mm);
+  const latestIsFresh = latest && Date.now() - new Date(latest.time).getTime() <= settings.silent_hours * 3600000;
+  const fillKey = `${site.site_id}:fill`;
+  if (latestIsFresh && readingPercent != null && readingPercent >= settings.fill_threshold) {
+    if (await db.claimAlert(fillKey, site.site_id, 'fill', 24)) {
+      try {
+        await sendAdminAlert(
+          settings,
+          site,
+          `${site.name} is ${Math.round(readingPercent)}% full and needs attention.`,
+          `Sedrion alert: ${site.name} needs clearing`
+        );
+      } catch (err) {
+        await db.clearAlertState(fillKey);
+        throw err;
+      }
+    }
+  } else if (latestIsFresh && readingPercent != null) {
+    await db.clearAlertState(fillKey);
+  }
+
+  for (const node of nodes) {
+    const seenAtCandidates = [
+      node.last_seen,
+      node.latest_reading_time,
+      latest && latest.node_id === node.node_id ? latest.time : null,
+    ].filter(Boolean);
+    const seenAt = seenAtCandidates.sort((a, b) => new Date(b) - new Date(a))[0] || null;
+    const silentKey = `${site.site_id}:silent:${node.node_id}`;
+    const lowBatteryKey = `${site.site_id}:battery:${node.node_id}`;
+    const age = seenAt ? Date.now() - new Date(seenAt).getTime() : null;
+    if (age != null && age > settings.silent_hours * 3600000) {
+      if (await db.claimAlert(silentKey, site.site_id, 'silent', 24)) {
         try {
-          await sendAdminAlert(
-            settings,
-            site,
-            `${site.name} is ${Math.round(readingPercent)}% full and needs attention.`,
-            `Sedrion alert: ${site.name} needs clearing`
-          );
+          await sendAdminAlert(settings, site, `Sensor ${node.node_id} at ${site.name} has been silent for more than ${settings.silent_hours} hours.`, `Sedrion alert: Sensor offline at ${site.name}`);
         } catch (err) {
-          await db.clearAlertState(fillKey);
+          await db.clearAlertState(silentKey);
           throw err;
         }
       }
-    } else if (latestIsFresh && readingPercent != null) {
-      await db.clearAlertState(fillKey);
+    } else {
+      await db.clearAlertState(silentKey);
     }
 
-    for (const node of nodes) {
-      const seenAtCandidates = [
-        node.last_seen,
-        node.latest_reading_time,
-        latest && latest.node_id === node.node_id ? latest.time : null,
-      ].filter(Boolean);
-      const seenAt = seenAtCandidates.sort((a, b) => new Date(b) - new Date(a))[0] || null;
-      const silentKey = `${site.site_id}:silent:${node.node_id}`;
-      const lowBatteryKey = `${site.site_id}:battery:${node.node_id}`;
-      const age = seenAt ? Date.now() - new Date(seenAt).getTime() : null;
-      if (age != null && age > settings.silent_hours * 3600000) {
-        if (await db.claimAlert(silentKey, site.site_id, 'silent', 24)) {
-          try {
-            await sendAdminAlert(settings, site, `Sensor ${node.node_id} at ${site.name} has been silent for more than ${settings.silent_hours} hours.`, `Sedrion alert: Sensor offline at ${site.name}`);
-          } catch (err) {
-            await db.clearAlertState(silentKey);
-            throw err;
-          }
+    const batteryLow = age != null && age <= settings.silent_hours * 3600000 &&
+      node.battery_mv != null && Number(node.battery_mv) < settings.low_battery_mv;
+    if (batteryLow) {
+      if (await db.claimAlert(lowBatteryKey, site.site_id, 'low_battery', 24)) {
+        try {
+          await sendAdminAlert(settings, site, `Sensor ${node.node_id} at ${site.name} has low battery (${Math.round(node.battery_mv)} mV).`, `Sedrion alert: Low sensor battery at ${site.name}`);
+        } catch (err) {
+          await db.clearAlertState(lowBatteryKey);
+          throw err;
         }
-      } else {
-        await db.clearAlertState(silentKey);
       }
-
-      const batteryLow = age != null && age <= settings.silent_hours * 3600000 &&
-        node.battery_mv != null && Number(node.battery_mv) < settings.low_battery_mv;
-      if (batteryLow) {
-        if (await db.claimAlert(lowBatteryKey, site.site_id, 'low_battery', 24)) {
-          try {
-            await sendAdminAlert(settings, site, `Sensor ${node.node_id} at ${site.name} has low battery (${Math.round(node.battery_mv)} mV).`, `Sedrion alert: Low sensor battery at ${site.name}`);
-          } catch (err) {
-            await db.clearAlertState(lowBatteryKey);
-            throw err;
-          }
-        }
-      } else {
-        await db.clearAlertState(lowBatteryKey);
-      }
+    } else {
+      await db.clearAlertState(lowBatteryKey);
     }
   }
 }
@@ -191,19 +187,33 @@ async function start() {
   }
 
   // ---------- Auth ----------
-// ---------- Auth ----------
+  // Reset codes are short-lived (10 min) so an in-memory map is acceptable; a restart only means
+  // the user requests a new code.
   const resetCodes = new Map();
+  const RESET_MAX_ATTEMPTS = 5;
+  const RESET_RESEND_COOLDOWN_MS = 60 * 1000;
 
   function generateSixDigitCode() {
-    return Math.floor(100000 + Math.random() * 900000).toString();
+    return crypto.randomInt(100000, 1000000).toString();
+  }
+
+  function codesMatch(a, b) {
+    const x = Buffer.from(String(a));
+    const y = Buffer.from(String(b));
+    return x.length === y.length && crypto.timingSafeEqual(x, y);
   }
 
   app.post('/api/register', async (req, res) => {
-    const { first_name, last_name, username, email, password, role } = req.body;
+    const { first_name, last_name, username, email, password } = req.body;
     if (!first_name || !last_name || !username || !email || !password) {
       return res.status(400).json({ error: 'All fields are required.' });
     }
-    const cleanRole = ['admin', 'employee', 'cleaner'].includes(role) ? role : 'cleaner';
+    // Self-registration always creates a cleaner. Admins promote accounts from the Accounts page,
+    // so nobody can request admin rights through the sign-up form.
+    const cleanRole = 'cleaner';
+    if (String(password).length < auth.MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({ error: `Password must be at least ${auth.MIN_PASSWORD_LENGTH} characters.` });
+    }
     const cleanUsername = String(username).trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(cleanUsername)) {
       return res.status(400).json({
@@ -280,8 +290,12 @@ async function start() {
       if (!user) {
         return res.status(401).json({ error: 'Invalid username or password' });
       }
-      req.session.user = user;
-      res.json(user);
+      // New session id on login (prevents session fixation).
+      req.session.regenerate(regenErr => {
+        if (regenErr) return res.status(500).json({ error: 'Login failed' });
+        req.session.user = user;
+        res.json(user);
+      });
     } catch (err) {
       if (err.code === 'ACCOUNT_PENDING_APPROVAL' || err.code === 'ACCOUNT_NOT_ACTIVATED') {
         return res.status(403).json({
@@ -314,8 +328,15 @@ async function start() {
         });
       }
 
+      const previous = resetCodes.get(cleanEmail);
+      if (previous && Date.now() - previous.sentAt < RESET_RESEND_COOLDOWN_MS) {
+        return res.status(429).json({ error: 'A code was just sent. Please wait a minute before requesting another.' });
+      }
+
       const code = generateSixDigitCode();
       resetCodes.set(cleanEmail, {
+        attempts: 0,
+        sentAt: Date.now(),
         userId: user.user_id,
         username: user.username,
         role: user.role,
@@ -358,30 +379,41 @@ async function start() {
       return res.status(400).json({ error: 'Email and 6-digit code are required.' });
     }
 
+    if (newPassword.trim().length < auth.MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({ error: `Choose a new password of at least ${auth.MIN_PASSWORD_LENGTH} characters.` });
+    }
+
     const entry = resetCodes.get(cleanEmail);
-    if (!entry || entry.code !== code) {
-      return res.status(400).json({ error: 'Invalid 6-digit code.' });
+    if (!entry) {
+      return res.status(400).json({ error: 'Invalid or expired code. Please request a new one.' });
     }
     if (Date.now() > entry.expiresAt) {
       resetCodes.delete(cleanEmail);
       return res.status(400).json({ error: 'Code expired. Please request a new one.' });
     }
+    if (!codesMatch(entry.code, code)) {
+      entry.attempts += 1;
+      if (entry.attempts >= RESET_MAX_ATTEMPTS) {
+        resetCodes.delete(cleanEmail);
+        return res.status(400).json({ error: 'Too many wrong codes. Please request a new one.' });
+      }
+      return res.status(400).json({ error: `Invalid 6-digit code. ${RESET_MAX_ATTEMPTS - entry.attempts} tries left.` });
+    }
 
     try {
-      if (newPassword.trim()) {
-        await auth.updatePassword(entry.userId, newPassword.trim());
-      }
-
+      await auth.updatePassword(entry.userId, newPassword.trim());
       resetCodes.delete(cleanEmail);
 
-      // Log the user directly into their session
-      req.session.user = {
-        user_id: entry.userId,
-        username: entry.username,
-        role: entry.role,
-      };
-
-      res.json({ success: true, user: req.session.user });
+      const fresh = await db.getUserById(entry.userId);
+      if (!fresh || fresh.is_active === false) {
+        return res.status(403).json({ error: 'Password updated, but this account cannot sign in right now.' });
+      }
+      const sessionUser = { user_id: fresh.user_id, username: fresh.username, role: fresh.role };
+      req.session.regenerate(regenErr => {
+        if (regenErr) return res.status(500).json({ error: 'Password updated. Please sign in.' });
+        req.session.user = sessionUser;
+        res.json({ success: true, user: sessionUser });
+      });
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'Failed to verify code.' });
@@ -805,7 +837,8 @@ async function start() {
     }
   });
 
-  app.post('/api/sites/:siteId/activity', auth.requireLogin, async (req, res) => {
+  // Employees are dashboard viewers: they can read everything but not log notes or clearings.
+  app.post('/api/sites/:siteId/activity', auth.requireRole('admin', 'cleaner'), async (req, res) => {
     const note = String(req.body.note || '').trim();
     if (!note) return res.status(400).json({ error: 'A note is required.' });
     try {
@@ -822,22 +855,12 @@ async function start() {
   });
 
   // ---------- Mark cleared ----------
-  app.post('/api/sites/:siteId/clear', auth.requireLogin, upload.single('photo'), async (req, res) => {
-    let photoPath = null;
+  app.post('/api/sites/:siteId/clear', auth.requireRole('admin', 'cleaner'), upload.single('photo'), async (req, res) => {
+    let photoUrl = null;
     try {
       const note = String(req.body.note || '').trim().slice(0, 2000) || null;
-      let photoUrl = null;
       if (req.file) {
-        const extByMime = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
-        const ext = extByMime[req.file.mimetype];
-        if (!ext) {
-          fs.unlinkSync(req.file.path);
-          return res.status(400).json({ error: 'Use a JPEG, PNG, or WebP photo.' });
-        }
-        const filename = `clear_${crypto.randomUUID()}${ext}`;
-        photoPath = path.join(uploadDir, filename);
-        fs.renameSync(req.file.path, photoPath);
-        photoUrl = `/uploads/${filename}`;
+        photoUrl = await storage.savePhoto(req.file, `clear_${crypto.randomUUID()}`);
       }
       const event = await db.insertClearEvent({
         siteId: req.params.siteId,
@@ -847,7 +870,9 @@ async function start() {
       });
       res.json(event);
     } catch (err) {
-      if (photoPath && fs.existsSync(photoPath)) fs.unlinkSync(photoPath);
+      if (req.file) storage.removeTemp(req.file.path);
+      if (err.status === 400) return res.status(400).json({ error: err.message });
+      if (photoUrl) storage.deletePhoto(photoUrl).catch(() => {});
       console.error(err);
       res.status(500).json({ error: 'Failed to log clear event' });
     }
@@ -894,13 +919,12 @@ async function start() {
         });
       }
       const latest = await db.getLatestReadingForSite(site.site_id);
-      const settings = await db.getDashboardSettings();
-      const silentHours = Number(settings.silent_hours ?? 24);
-      const readingFresh = latest && Date.now() - new Date(latest.time).getTime() <= silentHours * 3600000;
-      const fullness = readingFresh ? fullnessPercent(latest, site) : null;
+      const settings = normaliseSettings(await db.getDashboardSettings());
+      const readingFresh = latest && Date.now() - new Date(latest.time).getTime() <= settings.silent_hours * 3600000;
+      const fullness = readingFresh ? fullnessPercent(latest, site, settings.empty_mm) : null;
       const urgency = fullness == null ? 'No current sensor reading'
-        : fullness >= 80 ? 'Needs clearing'
-          : fullness >= 50 ? 'Getting full'
+        : fullness >= settings.fill_threshold ? 'Needs clearing'
+          : fullness >= settings.warn_threshold ? 'Getting full'
             : 'Normal';
       const locationLink = mapsLink(site);
       let delivery = 'unavailable';
@@ -939,13 +963,26 @@ async function start() {
 
   // ---------- Cleaner: view/complete their assignments ----------
   app.get('/api/my-assignments', auth.requireLogin, async (req, res) => {
-    const rows = await db.getPendingAssignmentsForUser(req.session.user.user_id);
-    res.json(rows);
+    try {
+      res.json(await db.getPendingAssignmentsForUser(req.session.user.user_id));
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to load assignments.' });
+    }
   });
 
-  app.post('/api/assignments/:id/complete', auth.requireLogin, async (req, res) => {
-    const updated = await db.completeAssignment(req.params.id);
-    res.json(updated);
+  app.post('/api/assignments/:id/complete', auth.requireRole('admin', 'cleaner'), async (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    if (isNaN(id)) return res.status(400).json({ error: 'Invalid assignment id' });
+    try {
+      const user = req.session.user;
+      const updated = await db.completeAssignment(id, user.user_id, user.role === 'admin');
+      if (!updated) return res.status(404).json({ error: 'Assignment not found or not assigned to you.' });
+      res.json(updated);
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to complete assignment.' });
+    }
   });
 
   // ---------- Nodes & Mode Switching ----------
@@ -1028,14 +1065,21 @@ async function start() {
   app.post('/api/sites/:siteId/photo', auth.requireAdmin, upload.single('photo'), async (req, res) => {
     try {
       if (!req.file) return res.status(400).json({ error: 'No photo uploaded' });
-      const ext = path.extname(req.file.originalname) || '.jpg';
-      const newFilename = `site_${req.params.siteId}_${Date.now()}${ext}`;
-      fs.renameSync(req.file.path, path.join(uploadDir, newFilename));
-
-      const imageUrl = `/uploads/${newFilename}`;
-      const updated = await db.updateSiteImage(req.params.siteId, imageUrl);
+      const site = await db.getSiteById(req.params.siteId);
+      if (!site) {
+        storage.removeTemp(req.file.path);
+        return res.status(404).json({ error: 'Site not found' });
+      }
+      // Checks the file's real type (JPEG/PNG/WebP) and ignores the uploaded file name/extension.
+      const imageUrl = await storage.savePhoto(req.file, `site_${site.site_id}_${Date.now()}`);
+      const updated = await db.updateSiteImage(site.site_id, imageUrl);
+      if (site.image_url && site.image_url !== imageUrl) {
+        storage.deletePhoto(site.image_url).catch(e => console.error('[storage]', e.message));
+      }
       res.json(updated);
     } catch (err) {
+      if (req.file) storage.removeTemp(req.file.path);
+      if (err.status === 400) return res.status(400).json({ error: err.message });
       console.error(err);
       res.status(500).json({ error: 'Failed to upload photo' });
     }
@@ -1046,12 +1090,7 @@ async function start() {
       const site = await db.getSiteById(req.params.siteId);
       if (!site) return res.status(404).json({ error: 'Site not found' });
 
-      if (site.image_url) {
-        const filePath = path.join(__dirname, 'public', site.image_url);
-        if (fs.existsSync(filePath)) {
-          fs.unlinkSync(filePath);
-        }
-      }
+      if (site.image_url) await storage.deletePhoto(site.image_url);
 
       const updated = await db.updateSiteImage(req.params.siteId, null);
       res.json(updated);

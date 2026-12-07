@@ -38,6 +38,12 @@ function stopBroker() {
 }
 
 async function startBroker() {
+  // On Render (or any setup with a hosted broker) MQTT_URL points elsewhere: don't spawn a local one.
+  const mqttUrl = process.env.MQTT_URL || '';
+  if (mqttUrl && !/^mqtts?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(mqttUrl)) {
+    console.log('[broker] MQTT_URL points to an external broker; not starting a local Mosquitto');
+    return true;
+  }
   if (await portOpen()) {
     console.log('[broker] Mosquitto already running on port 1883');
     return true;
@@ -85,4 +91,4 @@ function ensureBroker() {
   return starting;
 }
 
-module.exports = { ensureBroker, stopBroker };
+module.exports = { ensureBroker, stopBroker };

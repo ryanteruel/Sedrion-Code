@@ -1235,6 +1235,7 @@
       }
       if (me.role === 'employee') {
         $('clear-top').hidden = true;
+        $('activity-form').hidden = true;   // employees are view-only (enforced on the server too)
       }
       acts();
       await refresh();
