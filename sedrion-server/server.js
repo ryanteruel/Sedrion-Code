@@ -1207,9 +1207,21 @@ async function start() {
     }
   });
 
-  const alertInterval = setInterval(() => {
-    evaluateAlerts().catch(err => console.error('[ALERT CHECK ERROR]', err));
-  }, 5 * 60 * 1000);
+  // How often email/SMS alert conditions are checked (fill level, silent sensor, low battery).
+  // Default 30 s; override with ALERT_CHECK_SECONDS. A run is skipped if the previous one is still going.
+  const alertCheckMs = Math.max(10, Number(process.env.ALERT_CHECK_SECONDS || 30)) * 1000;
+  let alertCheckRunning = false;
+  const alertInterval = setInterval(async () => {
+    if (alertCheckRunning) return;
+    alertCheckRunning = true;
+    try {
+      await evaluateAlerts();
+    } catch (err) {
+      console.error('[ALERT CHECK ERROR]', err);
+    } finally {
+      alertCheckRunning = false;
+    }
+  }, alertCheckMs);
   if (typeof alertInterval.unref === 'function') alertInterval.unref();
   evaluateAlerts().catch(err => console.error('[ALERT CHECK ERROR]', err));
   db.ensureIndexes()
