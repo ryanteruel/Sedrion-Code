@@ -3,9 +3,15 @@ const nodemailer = require('nodemailer');
 const GMAIL_USER = process.env.SMTP_USER;
 const GMAIL_APP_PASSWORD = process.env.SMTP_PASS;
 
-const isConfigured = Boolean(GMAIL_USER && GMAIL_APP_PASSWORD);
+const emailConfigured = Boolean(GMAIL_USER && GMAIL_APP_PASSWORD);
 
-const transporter = isConfigured
+// server.js calls mailer.isConfigured() as a function everywhere; exporting a plain boolean
+// made every email path (settings page, alerts, forgot password, dispatch) throw a TypeError.
+function isConfigured() {
+  return emailConfigured;
+}
+
+const transporter = emailConfigured
   ? nodemailer.createTransport({
       service: 'gmail',
       auth: {
@@ -145,4 +151,4 @@ module.exports = {
   sendDispatchEmail,
   sendAlertEmail,
   isConfigured,
-};
+};

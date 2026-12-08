@@ -8,9 +8,20 @@ const dbUrl = process.env.DATABASE_URL || '';
 const isLocalDb = !dbUrl || /@(localhost|127\.0\.0\.1)(:|\/|$)/i.test(dbUrl);
 const useSsl = process.env.DB_SSL === 'true' || (!isLocalDb && process.env.DB_SSL !== 'false');
 
+// Two servers (Render + the gateway laptop) share Supabase's limited connection pool, so keep each
+// server's share small and let idle connections close instead of holding slots open.
 const pool = new Pool({
   connectionString: dbUrl || undefined,
   ssl: useSsl ? { rejectUnauthorized: false } : false,
+  max: Number(process.env.DB_POOL_MAX || 4),
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 15000,
+});
+
+// Supabase can drop idle connections. Without this listener, pg emits an unhandled 'error' and
+// the whole server crashes; with it, the bad connection is discarded and the next query reconnects.
+pool.on('error', err => {
+  console.error('[db] idle connection error (will reconnect):', err.message);
 });
 
 async function query(text, params) {
