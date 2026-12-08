@@ -1,5 +1,5 @@
 const mqtt = require('mqtt');
-const { insertReading, updateNodeTelemetry } = require('./db');
+const { insertReading, updateNodeTelemetry, getPendingModeRequests } = require('./db');
 const { notifyReading } = require('./ntfy');
 
 const client = mqtt.connect(process.env.MQTT_URL || 'mqtt://localhost:1883');
@@ -116,5 +116,34 @@ function publishModeCommand({ nodeId, deviceId, mode }) {
     else console.log(`Published to ${CMD_TOPIC}:`, payload);
   });
 }
+
+// Relay mode switches made on any dashboard (including Render, which cannot reach this broker).
+// Only a server connected to the broker sends them; each is re-sent every 15 s until the node
+// reports the new mode or 3 minutes pass.
+const MODE_RELAY_MS = 3000;
+const MODE_RESEND_MS = 15000;
+const lastModeSend = new Map();
+let modeRelayRunning = false;
+const modeRelay = setInterval(async () => {
+  if (!client.connected || modeRelayRunning) return;
+  modeRelayRunning = true;
+  try {
+    const pending = await getPendingModeRequests();
+    const now = Date.now();
+    for (const p of pending) {
+      const key = `${p.node_id}:${p.requested_mode}:${new Date(p.requested_at).getTime()}`;
+      if (now - (lastModeSend.get(key) || 0) < MODE_RESEND_MS) continue;
+      lastModeSend.set(key, now);
+      console.log(`[MODE RELAY] ${p.node_id} -> ${p.requested_mode}`);
+      publishModeCommand({ nodeId: p.node_id, deviceId: p.device_id, mode: p.requested_mode });
+    }
+    for (const [k, t] of lastModeSend) if (now - t > 10 * 60 * 1000) lastModeSend.delete(k);
+  } catch (err) {
+    if (!/requested_mode/.test(String(err && err.message))) console.error('[MODE RELAY ERROR]', err.message);
+  } finally {
+    modeRelayRunning = false;
+  }
+}, MODE_RELAY_MS);
+if (typeof modeRelay.unref === 'function') modeRelay.unref();
 
 module.exports = { client, publishModeCommand };

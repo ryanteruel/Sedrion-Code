@@ -256,6 +256,10 @@ async function createNode({ nodeId, deviceId = null, siteId, status = 'active' }
 async function ensureIndexes() {
   await pool.query('CREATE INDEX IF NOT EXISTS sensor_readings_node_time_idx ON sensor_readings (node_id, time DESC)');
   await pool.query('CREATE INDEX IF NOT EXISTS sensor_readings_site_time_idx ON sensor_readings (site_id, time DESC)');
+  // Mode switches requested from any dashboard (e.g. Render) wait here until the server that is
+  // connected to the gateway's MQTT broker relays them, and are cleared once the node reports that mode.
+  await pool.query('ALTER TABLE nodes ADD COLUMN IF NOT EXISTS requested_mode TEXT');
+  await pool.query('ALTER TABLE nodes ADD COLUMN IF NOT EXISTS requested_at TIMESTAMPTZ');
 }
 
 // ---------- Detected-but-unregistered sensors ----------
@@ -375,10 +379,29 @@ async function setNodeMode(nodeId, mode) {
   return result.rows[0];
 }
 
+// Record a mode switch so whichever server reaches the gateway can relay it.
+async function requestNodeMode(nodeId, mode) {
+  await pool.query(
+    `UPDATE nodes SET requested_mode = $1, requested_at = NOW() WHERE node_id = $2`,
+    [mode, nodeId]
+  );
+}
+
+// Mode switches asked for in the last few minutes that the node has not confirmed yet.
+async function getPendingModeRequests(maxAgeSeconds = 180) {
+  const result = await pool.query(
+    `SELECT node_id, device_id, requested_mode, requested_at FROM nodes
+     WHERE requested_mode IS NOT NULL AND requested_at > NOW() - make_interval(secs => $1)`,
+    [maxAgeSeconds]
+  );
+  return result.rows;
+}
+
 async function updateNodeTelemetry({ nodeId, deviceId = null, mode, batteryMv, macAddr = null }) {
   await pool.query(
     `UPDATE nodes
      SET mode = COALESCE($1, mode),
+         requested_mode = CASE WHEN $1::text IS NOT NULL AND $1::text = requested_mode THEN NULL ELSE requested_mode END,
          battery_mv = COALESCE($2, battery_mv),
          device_id = COALESCE($3, device_id),
          mac_addr = COALESCE($4, mac_addr),
@@ -755,7 +778,7 @@ module.exports = {
   updateUserRole, getAllUsers, getNtfyTopics, getUserByUsername, getUserByEmail, createUser, syncCleanerForUser, findUserForCleaner,
   createSite, getAllSites, getSiteById, updateSite, updateSiteHeading, deleteSite, updateSiteImage,
   createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite, tareNode,
-  setNodeMode, updateNodeTelemetry,
+  setNodeMode, requestNodeMode, getPendingModeRequests, updateNodeTelemetry,
   insertReading, getLatestReadingForSite, getReadingHistoryForSite, deleteTestReadingsForSite,
   insertClearEvent, getLastClearForSite, getSiteClearHistory, getSiteActivity, addSiteNote,
   getLatestPredictionForSite,

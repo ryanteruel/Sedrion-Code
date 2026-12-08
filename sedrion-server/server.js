@@ -1194,6 +1194,8 @@ async function start() {
       if (!existing) return res.status(404).json({ error: 'Node not found' });
 
       const updated = await db.setNodeMode(existing.node_id, mode);
+      // Saved so the server connected to the gateway's broker relays it, even if this one is not (e.g. Render).
+      await db.requestNodeMode(existing.node_id, mode);
       publishModeCommand({
         nodeId: existing.node_id,
         deviceId: existing.device_id,
