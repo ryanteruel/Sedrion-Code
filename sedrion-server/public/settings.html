@@ -50,8 +50,9 @@
       <h2 style="margin-top:1.2rem">Notification channels</h2>
       <div class="channel">
         <label><input id="email-enabled" type="checkbox"> Email alerts</label>
-        <label for="admin-email">Admin email
-          <input id="admin-email" type="email" autocomplete="email">
+        <p class="mute" id="admin-recipients">Alerts are sent to every admin account's email.</p>
+        <label for="admin-email">Extra recipient (optional)
+          <input id="admin-email" type="email" autocomplete="email" placeholder="someone@example.com">
         </label>
         <p class="mute" id="email-config"></p>
       </div>
@@ -79,6 +80,10 @@
       $('admin-phone').value = data.admin_phone || '';
       $('email-enabled').checked = data.email_alerts_enabled;
       $('sms-enabled').checked = data.sms_alerts_enabled;
+      const recipients = Array.isArray(data.admin_recipients) ? data.admin_recipients : [];
+      $('admin-recipients').textContent = recipients.length
+        ? `Alerts are sent to every admin account: ${recipients.join(', ')}`
+        : 'No admin account has an email yet. Add one in Accounts, or enter an extra recipient below.';
       $('email-config').textContent = data.email_configured
         ? 'SMTP is configured.'
         : 'SMTP is not configured in the server environment.';

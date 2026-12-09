@@ -74,6 +74,19 @@ async function getUserById(userId) {
   return result.rows[0];
 }
 
+// Email addresses of every active admin account (account email, or a username that is an email).
+async function getAdminAlertEmails() {
+  const result = await pool.query(
+    `SELECT DISTINCT LOWER(TRIM(COALESCE(NULLIF(email, ''),
+              CASE WHEN username LIKE '%@%' THEN username END))) AS email
+     FROM users
+     WHERE role = 'admin' AND is_active = TRUE`
+  );
+  return result.rows
+    .map(r => r.email)
+    .filter(e => e && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+}
+
 async function getUserByEmail(email) {
   const clean = String(email || '').trim();
   if (!clean) return null;
@@ -774,7 +787,7 @@ async function completeAssignment(assignmentId, userId, isAdmin = false) {
 }
 
 module.exports = {
-  pool, query, getUserById, ensureIndexes, noteUnregisteredNode, getUnregisteredNodes, forgetUnregisteredNode, activateUser, setActivationCode, updateUserPassword, deleteUser,
+  pool, query, getUserById, getAdminAlertEmails, ensureIndexes, noteUnregisteredNode, getUnregisteredNodes, forgetUnregisteredNode, activateUser, setActivationCode, updateUserPassword, deleteUser,
   updateUserRole, getAllUsers, getNtfyTopics, getUserByUsername, getUserByEmail, createUser, syncCleanerForUser, findUserForCleaner,
   createSite, getAllSites, getSiteById, updateSite, updateSiteHeading, deleteSite, updateSiteImage,
   createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite, tareNode,

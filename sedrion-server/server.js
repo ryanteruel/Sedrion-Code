@@ -73,14 +73,23 @@ function mapsLink(site) {
   return `https://www.google.com/maps/dir/?api=1&destination=${site.lat},${site.lon}`;
 }
 
+// Alerts go to every active admin account's email, plus the optional extra address in Settings.
+async function alertEmailRecipients(settings) {
+  const emails = await db.getAdminAlertEmails();
+  const extra = String(settings.admin_email || '').trim().toLowerCase();
+  if (extra) emails.push(extra);
+  return [...new Set(emails)];
+}
+
 async function sendAdminAlert(settings, site, message, subject) {
   const channels = [];
   if (settings.email_alerts_enabled) {
-    if (!settings.admin_email || !mailer.isConfigured()) {
-      throw new Error('Email alerts are enabled but the admin email or SMTP is not configured.');
+    const recipients = await alertEmailRecipients(settings);
+    if (!recipients.length || !mailer.isConfigured()) {
+      throw new Error('Email alerts are enabled but no admin account has an email, or SMTP is not configured.');
     }
     channels.push(mailer.sendAlertEmail({
-      to: settings.admin_email,
+      to: recipients,
       subject,
       message,
       mapsLink: mapsLink(site),
@@ -628,6 +637,7 @@ async function start() {
         sms_alerts_enabled: settings.sms_alerts_enabled === true,
         admin_email: settings.admin_email || '',
         admin_phone: settings.admin_phone || '',
+        admin_recipients: await db.getAdminAlertEmails(),
         email_configured: mailer.isConfigured(),
         sms_configured: sms.isConfigured(),
       });
@@ -663,10 +673,20 @@ async function start() {
       return res.status(400).json({ error: 'Low-battery threshold must be between 1000 and 6000 mV.' });
     }
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return res.status(400).json({ error: 'Enter a valid admin email address.' });
+      return res.status(400).json({ error: 'Enter a valid extra recipient email address.' });
     }
-    if (emailEnabled && (!email || !mailer.isConfigured())) {
-      return res.status(400).json({ error: 'Configure SMTP_USER, SMTP_PASS, and an admin email before enabling email alerts.' });
+    if (emailEnabled && !mailer.isConfigured()) {
+      return res.status(400).json({ error: 'Configure SMTP_USER and SMTP_PASS before enabling email alerts.' });
+    }
+    let adminRecipients;
+    try {
+      adminRecipients = await db.getAdminAlertEmails();
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ error: 'Failed to save settings.' });
+    }
+    if (emailEnabled && !adminRecipients.length && !email) {
+      return res.status(400).json({ error: 'No admin account has an email address. Add one in Accounts, or enter an extra recipient.' });
     }
     if (smsEnabled && !/^\+[1-9]\d{7,14}$/.test(phone)) {
       return res.status(400).json({ error: 'Enter the admin phone in international format (for example, +639...).' });
@@ -688,6 +708,7 @@ async function start() {
       });
       res.json({
         ...settings,
+        admin_recipients: adminRecipients,
         email_configured: mailer.isConfigured(),
         sms_configured: sms.isConfigured(),
       });
