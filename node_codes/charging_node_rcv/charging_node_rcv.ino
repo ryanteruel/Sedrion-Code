@@ -7,6 +7,12 @@
 //   - RED LED  ON  = charging
 //   - GREEN LED ON = fully charged
 //   - both OFF     = no node heard for 3 minutes (no node docked / not in charging mode)
+//
+// Power saving: with no node charging, the board deep-sleeps. The radio is off in deep sleep,
+// so it cannot "hear" ESP-NOW while asleep. Instead it wakes every SLEEP_MS, listens for
+// LISTEN_MS (longer than the node's 60 s report interval, so one report always lands in the
+// window), and goes back to sleep if nothing came. Once a node is heard it stays awake until
+// that node stops reporting. Optional: a dock switch on NODE_SENSE_PIN wakes it instantly.
 // Serial Monitor: 115200 baud.
 // ============================================================
 #include <WiFi.h>
@@ -14,6 +20,7 @@
 #include <LiquidCrystal_I2C.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <esp_sleep.h>
 
 // ---------- pins (change to match your wiring) ----------
 #define LCD_SDA          11
@@ -31,6 +38,13 @@
 #define FULL_CONFIRM     2       // reports in a row at/above FULL_MV before showing FULL
 #define RECHARGE_MV      4050    // drop below this and it shows CHARGING again
 #define NODE_TIMEOUT_MS  180000  // nothing heard for 3 min = no node docked (node reports every 60 s)
+
+// ---------- sleep ----------
+#define SLEEP_MS         120000  // deep sleep this long between listening windows (2 min)
+#define LISTEN_MS        65000   // listen this long after waking (node reports every 60 s)
+// Optional instant wake: a switch/contact that pulls this pin HIGH when a node sits in the dock.
+// Must be an RTC GPIO (GPIO 0-21 on ESP32-S3). Set to -1 if you have no such switch.
+#define NODE_SENSE_PIN   -1
 
 LiquidCrystal_I2C lcd(LCD_ADDRESS, 16, 2);
 
@@ -62,6 +76,7 @@ uint16_t lastPacket  = 0;
 uint8_t  fullCount   = 0;
 ChargeState state    = NO_NODE;
 ChargeState shown    = (ChargeState)255;
+uint32_t listenUntil = 0;
 
 // ---------- battery voltage -> percent (single-cell Li-ion) ----------
 struct VPoint { uint16_t mv; uint8_t pct; };
@@ -129,6 +144,23 @@ void updateState(ChargeState s) {
   }
 }
 
+// ---------- deep sleep ----------
+void goToSleep() {
+  Serial.printf("[DOCK] No node charging - sleeping for %lus\n", (unsigned long)(SLEEP_MS / 1000));
+  setLeds(NO_NODE);
+  lcd.clear();
+  lcd.noBacklight();
+  esp_now_deinit();
+  WiFi.mode(WIFI_OFF);
+  Serial.flush();
+
+  esp_sleep_enable_timer_wakeup((uint64_t)SLEEP_MS * 1000ULL);
+#if NODE_SENSE_PIN >= 0
+  esp_sleep_enable_ext0_wakeup((gpio_num_t)NODE_SENSE_PIN, 1);   // wake at once when a node is docked
+#endif
+  esp_deep_sleep_start();
+}
+
 // ---------- ESP-NOW receive callback (runs in the WiFi task: just queue it) ----------
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
 void onDataRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
@@ -159,7 +191,16 @@ void setup() {
   digitalWrite(LED_RED_PIN, HIGH);   delay(300); digitalWrite(LED_RED_PIN, LOW);
   digitalWrite(LED_GREEN_PIN, HIGH); delay(300); digitalWrite(LED_GREEN_PIN, LOW);
 
+  const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+  Serial.printf("[DOCK] Woke up: %s\n",
+                cause == ESP_SLEEP_WAKEUP_TIMER ? "timer (checking for a node)" :
+                cause == ESP_SLEEP_WAKEUP_EXT0  ? "node placed in dock" : "power on");
+#if NODE_SENSE_PIN >= 0
+  pinMode(NODE_SENSE_PIN, INPUT_PULLDOWN);
+#endif
+
   updateState(NO_NODE);
+  lcd.setCursor(0, 1); lcd.print("Listening...    ");
 
   rxQueue = xQueueCreate(8, sizeof(RxItem));
 
@@ -176,6 +217,7 @@ void setup() {
   Serial.println("=== SEDRION CHARGING STATION READY ===");
   Serial.print("This board's MAC: ");
   Serial.println(WiFi.macAddress());
+  listenUntil = millis() + LISTEN_MS;
 }
 
 void loop() {
@@ -216,5 +258,11 @@ void loop() {
     haveNode  = false;
     fullCount = 0;
     updateState(NO_NODE);
+    goToSleep();
+  }
+
+  // Woke up and heard nothing during the listening window: back to sleep.
+  if (!haveNode && (int32_t)(millis() - listenUntil) >= 0) {
+    goToSleep();
   }
 }
