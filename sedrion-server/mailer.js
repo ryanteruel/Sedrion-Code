@@ -5,6 +5,41 @@ const GMAIL_APP_PASSWORD = process.env.SMTP_PASS;
 
 const emailConfigured = Boolean(GMAIL_USER && GMAIL_APP_PASSWORD);
 
+// Brevo (HTTPS email API) is used for account-recovery emails only. Free Render web services
+// block outbound SMTP, so recovery codes requested on the Render site go through Brevo over
+// HTTPS (port 443). Everything else still uses Gmail SMTP.
+const BREVO_API_KEY = process.env.BREVO_API_KEY;
+const MAIL_FROM = process.env.MAIL_FROM || GMAIL_USER;
+const brevoConfigured = Boolean(BREVO_API_KEY && MAIL_FROM);
+
+function isRecoveryConfigured() {
+  return brevoConfigured || emailConfigured;
+}
+
+async function sendViaBrevo({ to, subject, html }) {
+  const recipients = (Array.isArray(to) ? to : String(to).split(','))
+    .map(e => String(e).trim()).filter(Boolean).map(email => ({ email }));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: { 'api-key': BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ sender: { name: 'Sedrion Muntinlupa', email: MAIL_FROM }, to: recipients, subject, htmlContent: html }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      const err = new Error(`Brevo returned HTTP ${res.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`);
+      err.code = 'EBREVO';
+      throw err;
+    }
+    return true;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // server.js calls mailer.isConfigured() as a function everywhere; exporting a plain boolean
 // made every email path (settings page, alerts, forgot password, dispatch) throw a TypeError.
 function isConfigured() {
@@ -125,7 +160,7 @@ async function sendActivationEmail({ to, firstName, code }) {
 
 // 3. Forgot Password / Username Email (6-Digit Sign-In Code)
 async function sendForgotPasswordEmail({ to, firstName, username, code }) {
-  return sendMail({
+  return (brevoConfigured ? sendViaBrevo : sendMail)({
     to,
     subject: `${code} is your Sedrion Sign-In Code`,
     fallbackLog: `Recovery Code for ${to} (username: ${username || to}): ${code}`,
@@ -151,4 +186,5 @@ module.exports = {
   sendDispatchEmail,
   sendAlertEmail,
   isConfigured,
-};
+  isRecoveryConfigured,
+};
