@@ -127,7 +127,7 @@
           <td>${node.latest_rssi == null ? 'No data' : `${esc(node.latest_rssi)} dBm`}</td>
           <td>${seen ? `${esc(relativeTime(seen))}<div class="mute">${new Date(seen).toLocaleString()}</div>` : 'Not seen yet'}</td>
           <td><span class="badge ${status.cls}">${status.icon} ${status.label}</span></td>
-          <td><div class="device-actions">${modeButton}<button class="btn alt" type="button" data-action="tare" data-node="${id}">Set sensor baseline</button></div>
+          <td><div class="device-actions">${modeButton}</div>
             <div class="mute">Mode: ${node.mode === 'charging' ? 'Charging' : 'Monitoring'}</div></td>
         </tr>`;
       }).join('') || '<tr><td colspan="7">No sensors are registered yet.</td></tr>';

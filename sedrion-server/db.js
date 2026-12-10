@@ -80,7 +80,7 @@ async function getAdminAlertEmails() {
     `SELECT DISTINCT LOWER(TRIM(COALESCE(NULLIF(email, ''),
               CASE WHEN username LIKE '%@%' THEN username END))) AS email
      FROM users
-     WHERE role = 'admin' AND is_active = TRUE`
+     WHERE role IN ('admin', 'employee') AND is_active = TRUE`
   );
   return result.rows
     .map(r => r.email)

@@ -73,7 +73,7 @@ function mapsLink(site) {
   return `https://www.google.com/maps/dir/?api=1&destination=${site.lat},${site.lon}`;
 }
 
-// Alerts go to every active admin account's email, plus the optional extra address in Settings.
+// Alerts go to every active admin and employee account's email, plus the optional extra address in Settings.
 async function alertEmailRecipients(settings) {
   const emails = await db.getAdminAlertEmails();
   const extra = String(settings.admin_email || '').trim().toLowerCase();

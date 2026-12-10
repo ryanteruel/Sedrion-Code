@@ -7,11 +7,17 @@
   <link rel="stylesheet" href="/style.css">
   <style>
     .page-nav { display:flex; gap:.7rem; flex-wrap:wrap; align-items:center; }
-    .settings-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
+    .settings-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1rem; }
+    .settings-grid label { display:flex; flex-direction:column; justify-content:space-between; gap:.35rem; }
+    .settings-grid input { width:100%; box-sizing:border-box; }
+    .channel label.stack { display:flex; flex-direction:column; align-items:stretch; gap:.35rem; margin-top:.4rem; }
+    .channel label.stack input { width:100%; box-sizing:border-box; }
+    .link-btn { background:none; border:0; padding:0; color:var(--water); font:inherit; text-decoration:underline; cursor:pointer; }
     .channel { padding:.9rem; border:1px solid var(--line); margin:.7rem 0; background:#fff; }
     .channel label { display:flex; gap:.6rem; align-items:center; font-size:1rem; }
     .channel input[type=checkbox] { width:20px; height:20px; margin:0; }
     .hint { padding:.8rem; background:#edf2f2; border-left:4px solid var(--water); }
+    @media(max-width:900px) { .settings-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
     @media(max-width:650px) { .settings-grid { grid-template-columns:1fr; } }
   </style>
 </head>
@@ -50,8 +56,9 @@
       <h2 style="margin-top:1.2rem">Notification channels</h2>
       <div class="channel">
         <label><input id="email-enabled" type="checkbox"> Email alerts</label>
-        <p class="mute" id="admin-recipients">Alerts are sent to every admin account's email.</p>
-        <label for="admin-email">Extra recipient (optional)
+        <p class="mute"><span id="admin-recipients">Alerts are sent to every admin and employee account's email.</span>
+          <button type="button" class="link-btn" id="toggle-emails" onclick="toggleEmails()" hidden>Show</button></p>
+        <label class="stack" for="admin-email">Extra recipient (optional)
           <input id="admin-email" type="email" autocomplete="email" placeholder="someone@example.com">
         </label>
         <p class="mute" id="email-config"></p>
@@ -70,6 +77,27 @@
   <div class="toast" id="toast"></div>
   <script src="/app.js"></script>
   <script>
+    // Email addresses are partly hidden (ob*****@gmail.com) until "Show" is pressed.
+    let alertRecipients = [];
+    let showEmails = false;
+    function maskEmail(email) {
+      const [user, domain] = String(email).split('@');
+      if (!domain) return email;
+      const keep = user.length <= 2 ? 1 : 2;
+      return user.slice(0, keep) + '*'.repeat(Math.max(3, user.length - keep)) + '@' + domain;
+    }
+    function renderRecipients() {
+      const list = alertRecipients.map(e => (showEmails ? e : maskEmail(e))).join(', ');
+      $('admin-recipients').textContent = alertRecipients.length
+        ? `Alerts are sent to every admin and employee account: ${list}`
+        : 'No admin or employee account has an email yet. Add one in Accounts, or enter an extra recipient below.';
+      $('toggle-emails').hidden = !alertRecipients.length;
+      $('toggle-emails').textContent = showEmails ? 'Hide' : 'Show';
+    }
+    function toggleEmails() {
+      showEmails = !showEmails;
+      renderRecipients();
+    }
     function showSettings(data) {
       $('warn-threshold').value = data.warn_threshold ?? 50;
       $('fill-threshold').value = data.fill_threshold;
@@ -80,10 +108,9 @@
       $('admin-phone').value = data.admin_phone || '';
       $('email-enabled').checked = data.email_alerts_enabled;
       $('sms-enabled').checked = data.sms_alerts_enabled;
-      const recipients = Array.isArray(data.admin_recipients) ? data.admin_recipients : [];
-      $('admin-recipients').textContent = recipients.length
-        ? `Alerts are sent to every admin account: ${recipients.join(', ')}`
-        : 'No admin account has an email yet. Add one in Accounts, or enter an extra recipient below.';
+      alertRecipients = Array.isArray(data.admin_recipients) ? data.admin_recipients : [];
+      showEmails = false;
+      renderRecipients();
       $('email-config').textContent = data.email_configured
         ? 'SMTP is configured.'
         : 'SMTP is not configured in the server environment.';

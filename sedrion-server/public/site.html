@@ -319,11 +319,13 @@
     .badge.offline { background:#fbe2df; color:#8d261a; }
     .badge.awaiting { background:#e9edf0; color:#405261; }
 
+    .site-toolbar { grid-column: 1 / -1; display:flex; flex-wrap:wrap; gap:.6rem; align-items:center; margin-bottom:.6rem; }
     .acts {
       display: flex;
-      gap: .7rem;
+      gap: .6rem;
       flex-wrap: wrap;
     }
+    .acts:empty { display:none; }
 
     .btn.danger {
       background: var(--bad, #b42318);
@@ -361,8 +363,9 @@
   </header>
 
   <main class="wrap site-layout">
-    <div style="grid-column: 1 / -1; margin-bottom: .6rem;">
+    <div class="site-toolbar">
       <a class="btn alt" href="/dashboard.html">&larr; Back to sites</a>
+      <div class="acts" id="acts"></div>
     </div>
     <section class="panel hero">
       <div>
@@ -497,7 +500,6 @@
       </table>
     </section>
 
-    <section class="panel acts" id="acts"></section>
     <section class="panel activity-panel">
       <h2>Activity log</h2>
       <form id="activity-form" onsubmit="addActivityNote(event)">
