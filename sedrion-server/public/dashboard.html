@@ -4,7 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Sedrion: Drain sites</title>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"
+    integrity="sha512-h9FcoyWjHcOcmEVkxOfTLnmZFWIH0iZhZT1H2TbOq55xssQGEJHEaIm+PgoUaZbRvQTNTluNOEfb1ZRy6D3BOw=="
+    crossorigin="anonymous" referrerpolicy="no-referrer">
   <link rel="stylesheet" href="/style.css">
   <style>
     .wrap { max-width: 1280px; }
@@ -322,7 +324,9 @@
 
   <div class="toast" id="toast"></div>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"
+    integrity="sha512-puJW3E/qXDqYp9IfhAI54BJEaWIfloJ7JWs7OeD5i6ruC9JZL1gERT1wjtwXFlh7CjE7ZJ+/vcRZRkIYIb6p4g=="
+    crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <script src="/app.js"></script>
   <script>
     let me, pickMap, pickMarker, overviewMap, overviewMarkers, overviewFitted = false;
@@ -333,7 +337,8 @@
       const v = (mv / 1000).toFixed(2);
       const p = Math.max(0, Math.min(100, Math.round((mv - 3000) / (4200 - 3000) * 100)));
       const cls = mv < 3150 ? 'bat-low' : 'bat-ok';
-      return `<span class="${cls} battery-note">🔋 Battery: ${v} V (${p}%)</span>`;
+      // Li-ion voltage isn't linear in charge, so the percentage is only a rough guide.
+      return `<span class="${cls} battery-note" title="Percentage is approximate">🔋 Battery: ${v} V (~${p}%)</span>`;
     }
 
     function latestForNode(detail, node) {
@@ -347,6 +352,11 @@
     }
 
     function sensorState(detail, node) {
+      // A switch the sensor hasn't confirmed yet (the MQTT relay keeps resending it for 3 minutes).
+      if (node.requested_mode && node.requested_mode !== (node.mode || 'operational') &&
+          Date.now() - new Date(node.requested_at).getTime() < 3 * 60 * 1000) {
+        return { code: 'switching', label: node.requested_mode === 'charging' ? 'Pausing to charge…' : 'Resuming…', icon: '⋯' };
+      }
       if (node.mode === 'charging') return { code: 'charging', label: 'Charging', icon: '↻' };
       const seenAt = nodeLastSeen(detail, node);
       if (!seenAt) return { code: 'awaiting', label: 'Awaiting first reading', icon: '◷' };
@@ -410,7 +420,7 @@
 
     function sensorBadge(detail, node) {
       const status = sensorState(detail, node);
-      const cls = status.code === 'charging' ? 'chg'
+      const cls = status.code === 'charging' || status.code === 'switching' ? 'chg'
         : status.code === 'monitoring' ? 'op'
           : status.code === 'offline' ? 'offline' : 'awaiting';
       const icon = status.code === 'offline'
@@ -539,11 +549,19 @@
       }
     }
 
-    async function load() {
+    // The 15 s timer, tab focus, Retry and saves all call load(); share one in-flight request
+    // so a slow refresh can't overlap the next one and render out of order.
+    let loadInFlight = null;
+    function load() {
+      if (!loadInFlight) loadInFlight = loadSites().finally(() => { loadInFlight = null; });
+      return loadInFlight;
+    }
+
+    async function loadSites() {
       try {
         if (!window.currentSiteDetails) $('rows').innerHTML = '<p class="mute" style="padding:1.3rem">Loading sites…</p>';
-        const sites = await j('/api/sites');
-        const det = await Promise.all(sites.map(site => j('/api/sites/' + site.site_id)));
+        // One request for every site, instead of one request per site.
+        const det = await j('/api/sites/summary');
 
         updatedSiteIds.clear();
         if (window.currentSiteDetails) {
@@ -673,6 +691,12 @@
           ? left(detail.prediction.predicted_hours_remaining)
           : 'Needs more readings to predict';
         const badges = (detail.nodes || []).map(node => sensorBadge(detail, node)).join(' ');
+        // The battery line shows the reporting sensor; also flag any other sensor here that is low.
+        const lowOthers = (detail.nodes || []).filter(node => node !== activeNode &&
+          (node.battery_mv ?? node.latest_battery_mv) != null && (node.battery_mv ?? node.latest_battery_mv) < 3150);
+        const lowMarkup = lowOthers.length
+          ? `<span class="battery-note bat-low">Swap battery: ${lowOthers.map(node => esc(node.node_id)).join(', ')}</span>`
+          : '';
         const rainMarkup = reading && reading.rain
           ? '<span class="battery-note"><span class="rain-drop" aria-hidden="true"></span>Raining</span>'
           : '';
@@ -695,7 +719,7 @@
               </div>
               <div class="t">${statusMarkup(state)}</div>
             </div>
-            <div class="row-battery">${badges}<br>${batText(batteryMv)}${rainMarkup}<span class="battery-note ${stale ? 'last-seen-warning' : 'mute'}" title="${seenAt ? esc(new Date(seenAt).toLocaleString()) : ''}">${esc(seenLabel)}</span></div>
+            <div class="row-battery">${badges}<br>${batText(batteryMv)}${lowMarkup}${rainMarkup}<span class="battery-note ${stale ? 'last-seen-warning' : 'mute'}" title="${seenAt ? esc(new Date(seenAt).toLocaleString()) : ''}">${esc(seenLabel)}</span></div>
             <div class="mute row-forecast"><span class="info" title="Estimated from recent sensor readings and site history." aria-label="Estimated from recent sensor readings and site history">ⓘ</span> ${esc(forecastText)}</div>
             <span class="row-arrow" aria-hidden="true">›</span>
           </${tag}>`;
@@ -802,7 +826,13 @@
     }
 
     const nominatimCache = new Map();
-    let reverseGeoTimer = null;
+    let reverseGeoTimer = null, pinSeq = 0, nameEdited = false;
+
+    // Once someone types a name, address lookups stop overwriting it (until the form is reset).
+    $('n').addEventListener('input', () => { nameEdited = $('n').value.trim() !== ''; });
+    function suggestName(street) {
+      if (street && !nameEdited) $('n').value = street + ' Drain';
+    }
 
     async function setPin(lat, lon, autoName) {
       $('la').value = lat.toFixed(6);
@@ -825,12 +855,12 @@
         pickMarker.setLatLng([lat, lon]);
       }
 
+      const seq = ++pinSeq; // a lookup for an earlier pin position is now ignored
+      clearTimeout(reverseGeoTimer);
       if (autoName) {
-        clearTimeout(reverseGeoTimer);
         const key = `rev:${lat.toFixed(4)},${lon.toFixed(4)}`;
         if (nominatimCache.has(key)) {
-          const cached = nominatimCache.get(key);
-          if (cached) $('n').value = cached + ' Drain';
+          suggestName(nominatimCache.get(key));
           $('geo-status').textContent = 'Pinned';
           return;
         }
@@ -838,15 +868,17 @@
         reverseGeoTimer = setTimeout(async () => {
           try {
             const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}`);
+            if (!res.ok) throw new Error(res.statusText);
             const data = await res.json();
             const road = data.address?.road || data.address?.suburb || data.name || '';
             const brgy = data.address?.neighbourhood || data.address?.village || data.address?.city || '';
             const suggested = [road, brgy].filter(Boolean).join(' - ');
             nominatimCache.set(key, suggested);
-            if (suggested) $('n').value = suggested + ' Drain';
+            if (seq !== pinSeq) return;
+            suggestName(suggested);
             $('geo-status').textContent = 'Pinned';
           } catch {
-            $('geo-status').textContent = '';
+            if (seq === pinSeq) $('geo-status').textContent = '';
           }
         }, 450);
       }
@@ -936,6 +968,7 @@
         $('q').value = '';
         $('search-results').hidden = true;
         if (pickMarker) { pickMarker.remove(); pickMarker = null; }
+        pinSeq++; clearTimeout(reverseGeoTimer); nameEdited = false;
         $('la').value = ''; $('lo').value = '';
         $('coord-lbl').textContent = 'Click map to select';
         $('pin-street-link').hidden = true;
@@ -986,4 +1019,4 @@
     })();
   </script>
 </body>
-</html>
+</html>
