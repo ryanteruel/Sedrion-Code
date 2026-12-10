@@ -548,6 +548,26 @@
     </div>
   </div>
 
+  <div class="modal-bg" id="edit-modal" onclick="if(event.target===this)closeEditModal()">
+    <div class="modal-card" style="max-width:620px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.6rem">
+        <h2 style="margin:0">Edit site</h2>
+        <button type="button" class="btn alt" style="padding:.25rem .6rem" onclick="closeEditModal()">✕</button>
+      </div>
+      <label style="display:block;font-weight:600;font-size:.9rem">Site name
+        <input id="edit-name" type="text" maxlength="120" style="width:100%;box-sizing:border-box;margin-top:.3rem;padding:.5rem;border:1px solid var(--ink);font:inherit">
+      </label>
+      <p style="font-weight:600;font-size:.9rem;margin:.8rem 0 .3rem">Location</p>
+      <p class="mute" style="font-size:.85rem;margin:0 0 .4rem">Drag the pin, or tap the map where the drain is. The ◎ button moves it to your current location.</p>
+      <div id="edit-map" style="height:300px;border:1px solid var(--line)"></div>
+      <p class="mute" style="font-size:.85rem;margin:.4rem 0 0" id="edit-coords">–</p>
+      <div style="display:flex;justify-content:flex-end;gap:.6rem;margin-top:1rem">
+        <button type="button" class="btn alt" onclick="closeEditModal()">Cancel</button>
+        <button type="button" class="btn" onclick="saveEditSite()">Save</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-bg" id="cal-modal" onclick="if(event.target===this)closeCalModal()">
     <div class="modal-card" style="max-width:520px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.4rem">
@@ -597,7 +617,7 @@
   <script>
     const id = new URLSearchParams(location.search).get('id');
     const B = '/api/sites/' + encodeURIComponent(id);
-    let me, chart, map, readings = [], chartRangeHours = 720, readingsLoadedRange = null;
+    let me, chart, map, siteMarker, readings = [], chartRangeHours = 720, readingsLoadedRange = null;
     let streetViewLoaded = false;
 
     function lastSeenForNode(node, latest) {
@@ -744,7 +764,14 @@
           const meters = Math.round(map.distance([la, lo], [s.lat, s.lon]));
           toast(meters < 1000 ? `You are about ${meters} m from this drain.` : `You are about ${(meters / 1000).toFixed(1)} km from this drain.`);
         }, 'How far am I from this drain?');
-        L.marker([s.lat, s.lon]).bindTooltip(esc(s.name)).addTo(map);
+        siteMarker = L.marker([s.lat, s.lon]).bindTooltip(esc(s.name)).addTo(map);
+      } else if (siteMarker) {
+        const now = siteMarker.getLatLng();
+        if (Math.abs(now.lat - s.lat) > 1e-7 || Math.abs(now.lng - s.lon) > 1e-7) {
+          siteMarker.setLatLng([s.lat, s.lon]);
+          map.setView([s.lat, s.lon], map.getZoom());
+        }
+        siteMarker.setTooltipContent(esc(s.name));
       }
     }
 
@@ -1107,6 +1134,56 @@
         }
       }
     }
+    // ---------- Edit site (name and map location) ----------
+    let editMap = null, editMarker = null, editPos = null;
+
+    function setEditPos(lat, lon, pan) {
+      editPos = { lat: Number(lat), lon: Number(lon) };
+      editMarker.setLatLng([editPos.lat, editPos.lon]);
+      if (pan) editMap.setView([editPos.lat, editPos.lon], Math.max(editMap.getZoom(), 17));
+      const site = window.currentSite;
+      const moved = site ? Math.round(editMap.distance([site.lat, site.lon], [editPos.lat, editPos.lon])) : 0;
+      $('edit-coords').textContent = `${editPos.lat.toFixed(6)}, ${editPos.lon.toFixed(6)}`
+        + (moved ? ` · moved ${moved < 1000 ? moved + ' m' : (moved / 1000).toFixed(2) + ' km'} from the saved spot` : '');
+    }
+
+    function openEditModal(site) {
+      $('edit-name').value = site.name || '';
+      $('edit-modal').classList.add('on');
+      if (!editMap) {
+        editMap = L.map('edit-map').setView([site.lat, site.lon], 18);
+        addBaseLayers(editMap, 'satellite');
+        addLocateButton(editMap, (la, lo) => setEditPos(la, lo, true), 'Move the pin to my location');
+        editMarker = L.marker([site.lat, site.lon], { draggable: true }).addTo(editMap);
+        editMarker.on('dragend', () => { const p = editMarker.getLatLng(); setEditPos(p.lat, p.lng, false); });
+        editMap.on('click', e => setEditPos(e.latlng.lat, e.latlng.lng, false));
+      } else {
+        editMap.setView([site.lat, site.lon], 18);
+      }
+      setEditPos(site.lat, site.lon, false);
+      setTimeout(() => editMap.invalidateSize(), 50);
+    }
+
+    function closeEditModal() {
+      $('edit-modal').classList.remove('on');
+    }
+
+    async function saveEditSite() {
+      const name = $('edit-name').value.trim();
+      if (!name) return toast('Site name cannot be empty.');
+      try {
+        const body = { name };
+        if (editPos) { body.lat = editPos.lat; body.lon = editPos.lon; }
+        const updated = await j(B, body, 'PATCH');
+        window.currentSite = updated;
+        toast('Site updated.');
+        closeEditModal();
+        refresh();
+      } catch (err) {
+        toast(err.message);
+      }
+    }
+
     // ---------- Sensor calibration (per-site empty/full distance and alert levels) ----------
     function fillCalForm(site) {
       const g = window.sedrionThresholds || {};
@@ -1340,15 +1417,7 @@
         mk(a, 'Edit site', async () => {
           const site = window.currentSite;
           if (!site) return;
-          const nextName = prompt('Site name:', site.name);
-          if (nextName === null) return;
-          try {
-            await j(B, { name: nextName.trim() }, 'PATCH');
-            toast('Site updated.');
-            refresh();
-          } catch (err) {
-            toast(err.message);
-          }
+          openEditModal(site);
         }, 'alt');
         mk(a, 'Sensor calibration', openCalModal, 'alt');
         mk(a, 'Manage devices', () => { location.href = '/devices.html'; }, 'alt');

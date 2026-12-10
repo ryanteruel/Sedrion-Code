@@ -806,6 +806,9 @@ async function start() {
       if (name !== null && !name) return res.status(400).json({ error: 'Site name cannot be empty.' });
       if (lat !== null && !Number.isFinite(lat)) return res.status(400).json({ error: 'Invalid latitude.' });
       if (lon !== null && !Number.isFinite(lon)) return res.status(400).json({ error: 'Invalid longitude.' });
+      if ((lat !== null && (lat < -90 || lat > 90)) || (lon !== null && (lon < -180 || lon > 180))) {
+        return res.status(400).json({ error: 'Location is out of range.' });
+      }
       if (fullMm !== null && (!Number.isFinite(fullMm) || fullMm < 0 || fullMm > 1000)) {
         return res.status(400).json({ error: 'Full distance must be between 0 and 1000 mm.' });
       }
