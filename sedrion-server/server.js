@@ -795,7 +795,27 @@ async function start() {
       if (fullMm !== null && (!Number.isFinite(fullMm) || fullMm < 0 || fullMm > 1000)) {
         return res.status(400).json({ error: 'Full distance must be between 0 and 1000 mm.' });
       }
-      const updated = await db.updateSite(id, { name, lat, lon, fullMm });
+
+      // empty_mm: omitted = unchanged; null or blank = clear (use the global Settings value);
+      // otherwise a whole number of mm from 100 to 2000 that is greater than the site's full_mm.
+      const hasEmpty = Object.prototype.hasOwnProperty.call(req.body, 'empty_mm');
+      const clearEmptyMm = hasEmpty && (req.body.empty_mm == null || String(req.body.empty_mm).trim() === '');
+      let emptyMm = null;
+      if (hasEmpty && !clearEmptyMm) {
+        emptyMm = Number(req.body.empty_mm);
+        if (!Number.isInteger(emptyMm) || emptyMm < 100 || emptyMm > 2000) {
+          return res.status(400).json({ error: 'Empty distance must be a whole number from 100 to 2000 mm.' });
+        }
+        const current = await db.getSiteById(id);
+        if (!current) return res.status(404).json({ error: 'Site not found' });
+        // Compare with the full distance this same request sets, if any, else the saved one.
+        const effectiveFull = fullMm !== null ? fullMm : Number(current.full_mm ?? 50);
+        if (emptyMm <= effectiveFull) {
+          return res.status(400).json({ error: `Empty distance must be greater than the full distance (${effectiveFull} mm).` });
+        }
+      }
+
+      const updated = await db.updateSite(id, { name, lat, lon, fullMm, emptyMm, clearEmptyMm });
       if (!updated) return res.status(404).json({ error: 'Site not found' });
       res.json(updated);
     } catch (err) {

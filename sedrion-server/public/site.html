@@ -1224,8 +1224,15 @@
           if (nextName === null) return;
           const nextFull = prompt('Full distance from sensor (mm):', String(site.full_mm ?? 50));
           if (nextFull === null) return;
+          // Pre-filled with this site's own value; blank means "use the global setting" (shown as the hint).
+          const globalEmpty = Number(window.sedrionThresholds?.empty_mm ?? 207);
+          const nextEmpty = prompt(
+            `Empty distance from sensor (mm), leave blank to use the global setting (currently ${globalEmpty} mm):`,
+            site.empty_mm != null ? String(site.empty_mm) : ''
+          );
+          if (nextEmpty === null) return;
           try {
-            await j(B, { name: nextName.trim(), full_mm: Number(nextFull) }, 'PATCH');
+            await j(B, { name: nextName.trim(), full_mm: Number(nextFull), empty_mm: nextEmpty.trim() }, 'PATCH');
             toast('Site updated.');
             refresh();
           } catch (err) {

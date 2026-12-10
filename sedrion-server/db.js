@@ -246,16 +246,19 @@ async function getSiteById(siteId) {
   return result.rows[0];
 }
 
-async function updateSite(siteId, { name, lat, lon, fullMm }) {
+// emptyMm follows full_mm (COALESCE: null leaves it unchanged). clearEmptyMm sets it back to
+// NULL so the site falls back to the global empty_mm setting.
+async function updateSite(siteId, { name, lat, lon, fullMm, emptyMm, clearEmptyMm = false }) {
   const result = await pool.query(
     `UPDATE sites
      SET name = COALESCE($1, name),
          lat = COALESCE($2, lat),
          lon = COALESCE($3, lon),
-         full_mm = COALESCE($4, full_mm)
+         full_mm = COALESCE($4, full_mm),
+         empty_mm = CASE WHEN $7::boolean THEN NULL ELSE COALESCE($6, empty_mm) END
      WHERE site_id = $5
      RETURNING *`,
-    [name ?? null, lat ?? null, lon ?? null, fullMm ?? null, siteId]
+    [name ?? null, lat ?? null, lon ?? null, fullMm ?? null, siteId, emptyMm ?? null, clearEmptyMm === true]
   );
   return result.rows[0];
 }
@@ -321,6 +324,8 @@ async function ensureIndexes() {
   // connected to the gateway's MQTT broker relays them, and are cleared once the node reports that mode.
   await pool.query('ALTER TABLE nodes ADD COLUMN IF NOT EXISTS requested_mode TEXT');
   await pool.query('ALTER TABLE nodes ADD COLUMN IF NOT EXISTS requested_at TIMESTAMPTZ');
+  // Per-site empty distance (mm). NULL = use the global empty_mm from Settings.
+  await pool.query('ALTER TABLE sites ADD COLUMN IF NOT EXISTS empty_mm INTEGER');
 }
 
 // ---------- Detected-but-unregistered sensors ----------
@@ -561,7 +566,13 @@ async function insertClearEvent({ siteId, clearedBy, note = null, photoUrl = nul
 async function verifyClearAfterReading(siteId, tofMm) {
   const result = await pool.query(
     `WITH candidate AS (
-       SELECT m.verification_id, m.tof_mm_before, s.full_mm
+       SELECT m.verification_id, m.tof_mm_before, s.full_mm,
+              -- Site calibration first, then the global Settings value, then the built-in default.
+              COALESCE(
+                s.empty_mm,
+                (SELECT (setting_value #>> '{}')::numeric FROM sedrion_settings WHERE setting_key = 'empty_mm'),
+                207
+              )::numeric AS empty_mm
        FROM maintenance_events m
        JOIN sites s ON s.site_id = m.site_id
        WHERE m.site_id = $1
@@ -575,7 +586,7 @@ async function verifyClearAfterReading(siteId, tofMm) {
        SET verification_checked_at = NOW(),
            verification_status = CASE
              WHEN $2 <= candidate.tof_mm_before
-               OR (207.0 - $2) / (207.0 - COALESCE(candidate.full_mm, 50)) * 100.0 >= 80
+               OR (candidate.empty_mm - $2) / NULLIF(candidate.empty_mm - COALESCE(candidate.full_mm, 50), 0) * 100.0 >= 80
              THEN 'needs_review'
              ELSE 'cleared'
            END
