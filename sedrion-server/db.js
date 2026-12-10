@@ -202,7 +202,7 @@ async function getSitesSummary() {
       `SELECT r.* FROM sites s
        CROSS JOIN LATERAL (
          SELECT * FROM sensor_readings
-         WHERE site_id = s.site_id AND is_test = FALSE
+         WHERE site_id = s.site_id AND is_test = FALSE AND suspect = FALSE
          ORDER BY time DESC LIMIT 1
        ) r`),
     pool.query(
@@ -328,6 +328,9 @@ async function ensureIndexes() {
   await pool.query('ALTER TABLE sites ADD COLUMN IF NOT EXISTS empty_mm INTEGER');
   // Which method ml/predict.py used: 'hybrid_rf' (Random Forest correction) or 'physics'.
   await pool.query('ALTER TABLE predictions ADD COLUMN IF NOT EXISTS model TEXT');
+  // Readings flagged by the server-side spike filter (spikefilter.js). Kept for the record, but not
+  // used as the latest reading for fill %, alerts, ntfy or predictions.
+  await pool.query('ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS suspect BOOLEAN NOT NULL DEFAULT FALSE');
 }
 
 // ---------- Detected-but-unregistered sensors ----------
@@ -428,7 +431,7 @@ async function getNodesForSite(siteId) {
 async function tareNode(nodeId, taredBy) {
   const latest = await pool.query(
     `SELECT tof_mm FROM sensor_readings
-     WHERE node_id = $1 AND tof_mm >= 0 AND is_test = FALSE ORDER BY time DESC LIMIT 1`, [nodeId]);
+     WHERE node_id = $1 AND tof_mm >= 0 AND is_test = FALSE AND suspect = FALSE ORDER BY time DESC LIMIT 1`, [nodeId]);
   if (!latest.rows.length) return null;
   const result = await pool.query(
     `INSERT INTO node_calibrations (node_id, tare_mm, tared_at, tared_by)
@@ -480,7 +483,7 @@ async function updateNodeTelemetry({ nodeId, deviceId = null, mode, batteryMv, m
 }
 
 // ---------- Sensor Readings ----------
-async function insertReading({ nodeId, deviceId = null, packetId, tofMm, rain, batteryMv = null, rssi, mode = null, isTest = false }) {
+async function insertReading({ nodeId, deviceId = null, packetId, tofMm, rain, batteryMv = null, rssi, mode = null, isTest = false, suspect = false }) {
   const siteId = await getSiteIdForNode(nodeId);
 
   if (!siteId) {
@@ -495,9 +498,9 @@ async function insertReading({ nodeId, deviceId = null, packetId, tofMm, rain, b
 
   try {
     await pool.query(
-      `INSERT INTO sensor_readings (node_id, site_id, packet_id, tof_mm, rain, battery_mv, rssi, is_test)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [nodeId, siteId, packetId, tofMm, rain, batteryMv, rssi, isTest]
+      `INSERT INTO sensor_readings (node_id, site_id, packet_id, tof_mm, rain, battery_mv, rssi, is_test, suspect)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [nodeId, siteId, packetId, tofMm, rain, batteryMv, rssi, isTest, suspect === true]
     );
 
     if (!isTest) {
@@ -509,9 +512,9 @@ async function insertReading({ nodeId, deviceId = null, packetId, tofMm, rain, b
         mode: mode === 'charging' || mode === 'operational' ? mode : null,
         batteryMv,
       });
-      await verifyClearAfterReading(siteId, tofMm);
+      if (!suspect) await verifyClearAfterReading(siteId, tofMm);
     }
-    console.log(`Inserted reading for node ${nodeId} (site ${siteId}) | Bat: ${batteryMv ?? 'N/A'} mV`);
+    console.log(`Inserted reading for node ${nodeId} (site ${siteId}) | Bat: ${batteryMv ?? 'N/A'} mV${suspect ? ' | flagged as suspect ToF' : ''}`);
     return siteId;
   } catch (err) {
     console.error('DB insert error:', err);
@@ -521,10 +524,50 @@ async function insertReading({ nodeId, deviceId = null, packetId, tofMm, rain, b
 
 async function getLatestReadingForSite(siteId) {
   const result = await pool.query(
-    `SELECT * FROM sensor_readings WHERE site_id = $1 AND is_test = FALSE ORDER BY time DESC LIMIT 1`,
+    `SELECT * FROM sensor_readings WHERE site_id = $1 AND is_test = FALSE AND suspect = FALSE ORDER BY time DESC LIMIT 1`,
     [siteId]
   );
   return result.rows[0];
+}
+
+// The last n accepted (non-suspect) readings of a site, newest first. Used by the alert debounce.
+async function getRecentGoodReadingsForSite(siteId, n = 3) {
+  const result = await pool.query(
+    `SELECT * FROM sensor_readings WHERE site_id = $1 AND is_test = FALSE AND suspect = FALSE
+     ORDER BY time DESC LIMIT $2`,
+    [siteId, n]
+  );
+  return result.rows;
+}
+
+// The node's last accepted ToF reading, used to seed the spike filter after a restart.
+async function getLastGoodReadingForNode(nodeId) {
+  const result = await pool.query(
+    `SELECT tof_mm, time FROM sensor_readings
+     WHERE node_id = $1 AND tof_mm >= 0 AND is_test = FALSE AND suspect = FALSE
+     ORDER BY time DESC LIMIT 1`,
+    [nodeId]
+  );
+  return result.rows[0] || null;
+}
+
+// A held jump was confirmed by the next reading: it was real, so clear its suspect flag.
+async function confirmReading(nodeId, packetId) {
+  await pool.query(
+    `UPDATE sensor_readings SET suspect = FALSE
+     WHERE node_id = $1 AND packet_id = $2 AND suspect = TRUE AND time >= NOW() - INTERVAL '15 minutes'`,
+    [nodeId, packetId]
+  );
+}
+
+// Site calibration for a node: its site's empty distance (NULL = use the global setting).
+async function getSiteCalibrationForNode(nodeId) {
+  const result = await pool.query(
+    `SELECT s.site_id, s.empty_mm, s.full_mm FROM nodes n JOIN sites s ON s.site_id = n.site_id
+     WHERE n.node_id = $1`,
+    [nodeId]
+  );
+  return result.rows[0] || null;
 }
 
 async function getReadingHistoryForSite(siteId, limit = 100, hours = null) {
@@ -552,7 +595,7 @@ async function insertClearEvent({ siteId, clearedBy, note = null, photoUrl = nul
        INSERT INTO maintenance_events (site_id, cleared_at, operator, note, photo_url, tof_mm_before)
        VALUES (
          $1, NOW(), $2, $3, $4,
-         (SELECT tof_mm FROM sensor_readings WHERE site_id = $1 AND tof_mm >= 0 AND is_test = FALSE ORDER BY time DESC LIMIT 1)
+         (SELECT tof_mm FROM sensor_readings WHERE site_id = $1 AND tof_mm >= 0 AND is_test = FALSE AND suspect = FALSE ORDER BY time DESC LIMIT 1)
        )
        RETURNING *
      ), activity AS (
@@ -853,7 +896,7 @@ module.exports = {
   createSite, getAllSites, getSitesSummary, getSiteById, updateSite, updateSiteHeading, deleteSite, updateSiteImage,
   createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite, tareNode,
   setNodeMode, requestNodeMode, getPendingModeRequests, updateNodeTelemetry,
-  insertReading, getLatestReadingForSite, getReadingHistoryForSite, deleteTestReadingsForSite,
+  insertReading, getLatestReadingForSite, getRecentGoodReadingsForSite, getLastGoodReadingForNode, confirmReading, getSiteCalibrationForNode, getReadingHistoryForSite, deleteTestReadingsForSite,
   insertClearEvent, getLastClearForSite, getSiteClearHistory, getSiteActivity, addSiteNote,
   getLatestPredictionForSite,
   createAssignment, getPendingAssignmentsForUser, completeAssignment,

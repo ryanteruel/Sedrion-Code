@@ -1,5 +1,8 @@
 const mqtt = require('mqtt');
-const { insertReading, updateNodeTelemetry, getPendingModeRequests } = require('./db');
+const { insertReading, updateNodeTelemetry, getPendingModeRequests,
+  getLastGoodReadingForNode, confirmReading, getSiteCalibrationForNode, getDashboardSettings } = require('./db');
+const { createSpikeFilter } = require('./spikefilter');
+const { normaliseSettings } = require('./fullness');
 const { notifyReading } = require('./ntfy');
 
 const client = mqtt.connect(process.env.MQTT_URL || 'mqtt://localhost:1883');
@@ -56,6 +59,9 @@ client.on('message', async (topic, message) => {
         console.warn('Dropped: invalid ToF or packet id');
         return;
       }
+      // Server-side spike filter: implausible readings and unconfirmed big jumps are stored
+      // but flagged, so they never become the "latest" reading.
+      const check = await checkToF(nodeId, tofMm, packetId);
       const siteId = await insertReading({
         nodeId,
         deviceId,
@@ -65,8 +71,16 @@ client.on('message', async (topic, message) => {
         batteryMv,
         rssi: pick(d, 'rssi'),
         mode: pick(d, 'mode'),
+        suspect: check.suspect,
       });
-      if (siteId) {
+      if (check.suspect) {
+        console.warn(`[ToF filter] ${nodeId} packet ${packetId}: ${tofMm} mm flagged (${check.reason})`);
+      }
+      if (siteId && check.confirmPacketId != null) {
+        await confirmReading(nodeId, check.confirmPacketId)
+          .catch(err => console.error('[ToF filter] confirm failed:', err.message));
+      }
+      if (siteId && !check.suspect) {
         await notifyReading({
           nodeId,
           siteId,
@@ -90,6 +104,39 @@ client.on('message', async (topic, message) => {
     console.error('Failed to parse/process MQTT message:', err);
   }
 });
+
+// ---------- ToF spike filter ----------
+const spikeFilter = createSpikeFilter();
+let settingsCache = { at: 0, emptyMm: 207 };
+const calibrationCache = new Map();   // nodeId -> { at, emptyMm }
+const CACHE_MS = 60 * 1000;
+
+async function emptyMmForNode(nodeId) {
+  const now = Date.now();
+  const cached = calibrationCache.get(nodeId);
+  if (cached && now - cached.at < CACHE_MS) return cached.emptyMm;
+  if (now - settingsCache.at >= CACHE_MS) {
+    const raw = await getDashboardSettings().catch(() => ({}));
+    settingsCache = { at: now, emptyMm: normaliseSettings(raw).empty_mm };
+  }
+  const cal = await getSiteCalibrationForNode(nodeId).catch(() => null);
+  const emptyMm = cal && cal.empty_mm != null ? Number(cal.empty_mm) : settingsCache.emptyMm;
+  calibrationCache.set(nodeId, { at: now, emptyMm });
+  return emptyMm;
+}
+
+async function checkToF(nodeId, tofMm, packetId) {
+  try {
+    if (!spikeFilter.hasState(nodeId)) {
+      spikeFilter.seed(nodeId, await getLastGoodReadingForNode(nodeId).catch(() => null));
+    }
+    return spikeFilter.classify(nodeId, Number(tofMm), await emptyMmForNode(nodeId), packetId);
+  } catch (err) {
+    // Never lose a reading because the filter failed: store it unflagged.
+    console.error('[ToF filter] error:', err.message);
+    return { suspect: false, reason: null, confirmPacketId: null };
+  }
+}
 
 client.on('error', (err) => console.error('MQTT error:', err));
 

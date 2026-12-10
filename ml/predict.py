@@ -132,7 +132,7 @@ def predict_node(conn, node_id, model, calibration):
     window_start = max(cycle_start, latest_time - pd.Timedelta(minutes=2 * F.LONG_WIN))
     recent = pd.read_sql(
         "SELECT time, tof_mm FROM sensor_readings WHERE node_id = %(n)s AND time >= %(t0)s "
-        "AND tof_mm >= 0 AND is_test = FALSE ORDER BY time",
+        "AND tof_mm >= 0 AND is_test = FALSE AND suspect = FALSE ORDER BY time",
         conn, params={"n": node_id, "t0": window_start.to_pydatetime()})
     recent["time"] = pd.to_datetime(recent["time"], utc=True)
 

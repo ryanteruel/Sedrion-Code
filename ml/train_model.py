@@ -54,10 +54,11 @@ def new_rf():
 def load_data():
     """Returns (readings, clears, calibration) from the database."""
     conn = sedrion_db.connect()
-    # Readings tagged as test data are hidden on the dashboard, so they are left out here too.
+    # Readings tagged as test data are hidden on the dashboard, so they are left out here too, and so are
+    # readings the server's spike filter flagged as suspect (sensor_readings.suspect).
     readings = pd.read_sql(
         "SELECT time, node_id, site_id, tof_mm FROM sensor_readings "
-        "WHERE tof_mm >= 0 AND is_test = FALSE ORDER BY time", conn)
+        "WHERE tof_mm >= 0 AND is_test = FALSE AND suspect = FALSE ORDER BY time", conn)
     clears = pd.read_sql("SELECT site_id, cleared_at FROM maintenance_events ORDER BY cleared_at", conn)
     calibration = sedrion_db.site_calibration(conn)
     conn.close()
@@ -285,4 +286,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main()

@@ -118,11 +118,24 @@ async function evaluateAlerts() {
   }
 }
 
+// Fill alerts need FILL_CONFIRM_READINGS consecutive accepted readings at or above the threshold
+// (debounce), and reset only once fill drops FILL_RESET_MARGIN points below it (hysteresis).
+const FILL_CONFIRM_READINGS = 3;
+const FILL_RESET_MARGIN = 10;
+
 async function evaluateSiteAlerts(settings, { site, latest, nodes }) {
   const readingPercent = fullnessPercent(latest, site, settings.empty_mm);
   const latestIsFresh = latest && Date.now() - new Date(latest.time).getTime() <= settings.silent_hours * 3600000;
   const fillKey = `${site.site_id}:fill`;
+  let fillConfirmed = false;
   if (latestIsFresh && readingPercent != null && readingPercent >= settings.fill_threshold) {
+    const recent = await db.getRecentGoodReadingsForSite(site.site_id, FILL_CONFIRM_READINGS);
+    fillConfirmed = recent.length >= FILL_CONFIRM_READINGS && recent.every(r => {
+      const pct = fullnessPercent(r, site, settings.empty_mm);
+      return pct != null && pct >= settings.fill_threshold;
+    });
+  }
+  if (fillConfirmed) {
     if (await db.claimAlert(fillKey, site.site_id, 'fill', 24)) {
       try {
         await sendAdminAlert(
@@ -136,7 +149,7 @@ async function evaluateSiteAlerts(settings, { site, latest, nodes }) {
         throw err;
       }
     }
-  } else if (latestIsFresh && readingPercent != null) {
+  } else if (latestIsFresh && readingPercent != null && readingPercent < settings.fill_threshold - FILL_RESET_MARGIN) {
     await db.clearAlertState(fillKey);
   }
 

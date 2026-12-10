@@ -5,7 +5,11 @@ const { fullnessPercent, normaliseSettings } = require('./fullness');
 // NTFY_MEASUREMENT_MINUTES=0 turns them off (threshold alerts still go out).
 const MEASUREMENT_INTERVAL_MS = Math.max(0, Number(process.env.NTFY_MEASUREMENT_MINUTES ?? 30)) * 60 * 1000;
 const lastMeasurementAt = new Map();
-const wasCritical = new Map();
+// Critical push debounce + hysteresis: send after CONFIRM_READINGS consecutive readings at or above
+// the fill threshold; re-arm only once fill drops RESET_MARGIN points below it.
+const CONFIRM_READINGS = 3;
+const RESET_MARGIN = 10;
+const criticalState = new Map();   // nodeId -> { count, alerted }
 
 async function sendToAllTopics({ title, message, priority = 'default', tags = '' }) {
   const topics = await db.getNtfyTopics();
@@ -45,11 +49,14 @@ async function notifyReading({ nodeId, siteId, tofMm, rain, batteryMv, mode }) {
   const pct = fullnessPercent({ tof_mm: tofMm }, site || {}, settings.empty_mm);
   if (pct == null) return;
   const level = Math.round(pct);
-  const critical = pct >= settings.fill_threshold;
-  const previousCritical = wasCritical.get(nodeId) === true;
-  wasCritical.set(nodeId, critical);
+  const st = criticalState.get(nodeId) || { count: 0, alerted: false };
+  st.count = pct >= settings.fill_threshold ? st.count + 1 : 0;
+  if (st.alerted && pct < settings.fill_threshold - RESET_MARGIN) st.alerted = false;
+  const sendCritical = !st.alerted && st.count >= CONFIRM_READINGS;
+  if (sendCritical) st.alerted = true;
+  criticalState.set(nodeId, st);
 
-  if (critical && !previousCritical) {
+  if (sendCritical) {
     try {
       await sendToAllTopics({
         title: 'Sedrion: drain needs clearing',
