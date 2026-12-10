@@ -193,6 +193,54 @@ async function getAllSites() {
   return result.rows;
 }
 
+// Everything the dashboard list needs for every site in 4 queries total, instead of
+// 6 queries per site via /api/sites/:id. Same shape as that endpoint, minus history/activity.
+async function getSitesSummary() {
+  const [sites, latest, predictions, nodes] = await Promise.all([
+    pool.query('SELECT * FROM sites ORDER BY site_id'),
+    pool.query(
+      `SELECT r.* FROM sites s
+       CROSS JOIN LATERAL (
+         SELECT * FROM sensor_readings
+         WHERE site_id = s.site_id AND is_test = FALSE
+         ORDER BY time DESC LIMIT 1
+       ) r`),
+    pool.query(
+      `SELECT p.* FROM sites s
+       CROSS JOIN LATERAL (
+         SELECT * FROM predictions WHERE site_id = s.site_id
+         ORDER BY predicted_at DESC LIMIT 1
+       ) p`),
+    pool.query(
+      `SELECT n.*, c.tare_mm, c.tared_at, c.tared_by,
+              latest.time AS latest_reading_time, latest.rssi AS latest_rssi,
+              latest.battery_mv AS latest_battery_mv, latest.tof_mm AS latest_tof_mm
+       FROM nodes n
+       LEFT JOIN node_calibrations c ON c.node_id = n.node_id
+       LEFT JOIN LATERAL (
+         SELECT time, rssi, battery_mv, tof_mm FROM sensor_readings
+         WHERE node_id = n.node_id AND is_test = FALSE
+         ORDER BY time DESC LIMIT 1
+       ) latest ON TRUE
+       WHERE n.site_id IS NOT NULL
+       ORDER BY n.node_id`),
+  ]);
+  const bySite = rows => new Map(rows.map(r => [r.site_id, r]));
+  const latestBySite = bySite(latest.rows);
+  const predictionBySite = bySite(predictions.rows);
+  const nodesBySite = new Map();
+  for (const n of nodes.rows) {
+    if (!nodesBySite.has(n.site_id)) nodesBySite.set(n.site_id, []);
+    nodesBySite.get(n.site_id).push(n);
+  }
+  return sites.rows.map(site => ({
+    site,
+    latest: latestBySite.get(site.site_id) || null,
+    prediction: predictionBySite.get(site.site_id) || null,
+    nodes: nodesBySite.get(site.site_id) || [],
+  }));
+}
+
 async function getSiteById(siteId) {
   const result = await pool.query('SELECT * FROM sites WHERE site_id = $1', [siteId]);
   return result.rows[0];
@@ -789,7 +837,7 @@ async function completeAssignment(assignmentId, userId, isAdmin = false) {
 module.exports = {
   pool, query, getUserById, getAdminAlertEmails, ensureIndexes, noteUnregisteredNode, getUnregisteredNodes, forgetUnregisteredNode, activateUser, setActivationCode, updateUserPassword, deleteUser,
   updateUserRole, getAllUsers, getNtfyTopics, getUserByUsername, getUserByEmail, createUser, syncCleanerForUser, findUserForCleaner,
-  createSite, getAllSites, getSiteById, updateSite, updateSiteHeading, deleteSite, updateSiteImage,
+  createSite, getAllSites, getSitesSummary, getSiteById, updateSite, updateSiteHeading, deleteSite, updateSiteImage,
   createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite, tareNode,
   setNodeMode, requestNodeMode, getPendingModeRequests, updateNodeTelemetry,
   insertReading, getLatestReadingForSite, getReadingHistoryForSite, deleteTestReadingsForSite,

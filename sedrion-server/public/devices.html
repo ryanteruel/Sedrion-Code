@@ -116,9 +116,10 @@
       $('device-rows').innerHTML = nodes.map(node => {
         const status = deviceStatus(node);
         const seen = latestSeen(node);
+        const id = esc(node.node_id);
         const modeButton = node.mode === 'charging'
-          ? `<button class="btn" type="button" onclick="changeMode('${esc(node.node_id)}','operational')">Resume monitoring</button>`
-          : `<button class="btn alt" type="button" onclick="changeMode('${esc(node.node_id)}','charging')">Pause monitoring to recharge</button>`;
+          ? `<button class="btn" type="button" data-action="mode" data-node="${id}" data-mode="operational">Resume monitoring</button>`
+          : `<button class="btn alt" type="button" data-action="mode" data-node="${id}" data-mode="charging">Pause monitoring to recharge</button>`;
         return `<tr>
           <td><strong>${esc(node.node_id)}</strong>${node.device_id == null ? '' : `<div class="mute">ID #${esc(node.device_id)}</div>`}</td>
           <td>${esc(node.site_name || 'Unassigned')}</td>
@@ -126,11 +127,19 @@
           <td>${node.latest_rssi == null ? 'No data' : `${esc(node.latest_rssi)} dBm`}</td>
           <td>${seen ? `${esc(relativeTime(seen))}<div class="mute">${new Date(seen).toLocaleString()}</div>` : 'Not seen yet'}</td>
           <td><span class="badge ${status.cls}">${status.icon} ${status.label}</span></td>
-          <td><div class="device-actions">${modeButton}<button class="btn alt" type="button" onclick="setBaseline('${esc(node.node_id)}')">Set sensor baseline</button></div>
+          <td><div class="device-actions">${modeButton}<button class="btn alt" type="button" data-action="tare" data-node="${id}">Set sensor baseline</button></div>
             <div class="mute">Mode: ${node.mode === 'charging' ? 'Charging' : 'Monitoring'}</div></td>
         </tr>`;
       }).join('') || '<tr><td colspan="7">No sensors are registered yet.</td></tr>';
     }
+
+    // Delegated, so node IDs (which can come from MQTT data) never end up inside inline JavaScript.
+    $('device-rows').addEventListener('click', event => {
+      const button = event.target.closest('button[data-action]');
+      if (!button) return;
+      if (button.dataset.action === 'mode') changeMode(button.dataset.node, button.dataset.mode);
+      else if (button.dataset.action === 'tare') setBaseline(button.dataset.node);
+    });
 
     async function changeMode(nodeId, mode) {
       try {

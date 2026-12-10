@@ -748,10 +748,28 @@ async function start() {
     }
   });
 
+  // One request for the whole dashboard list (replaces one /api/sites/:id call per site).
+  // Registered before /api/sites/:siteId so "summary" is not read as a site id.
+  app.get('/api/sites/summary', auth.requireLogin, async (req, res) => {
+    try {
+      res.json(await db.getSitesSummary());
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to fetch sites' });
+    }
+  });
+
   app.post('/api/sites', auth.requireAdmin, async (req, res) => {
-    const { name, lat, lon } = req.body;
-    if (!name || lat === undefined || lon === undefined) {
-      return res.status(400).json({ error: 'name, lat, and lon are required' });
+    const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+    const lat = Number(req.body.lat);
+    const lon = Number(req.body.lon);
+    if (!name || name.length > 120) {
+      return res.status(400).json({ error: 'Site name is required (max 120 characters).' });
+    }
+    if (req.body.lat == null || req.body.lon == null || req.body.lat === '' || req.body.lon === '' ||
+        !Number.isFinite(lat) || !Number.isFinite(lon) ||
+        lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      return res.status(400).json({ error: 'Latitude must be -90 to 90 and longitude -180 to 180.' });
     }
     try {
       const site = await db.createSite({ name, lat, lon, elevationRelative: null });
