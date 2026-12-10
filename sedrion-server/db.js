@@ -31,7 +31,8 @@ async function query(text, params) {
 // ---------- Users ----------
 async function updateUserRole(userId, newRole) {
   const result = await pool.query(
-    `UPDATE users SET role = $1 WHERE user_id = $2 RETURNING user_id, username, role`,
+    `UPDATE users SET role = $1 WHERE user_id = $2
+     RETURNING user_id, username, email, full_name, contact_number, role, is_active`,
     [newRole, userId]
   );
   return result.rows[0];
@@ -746,9 +747,42 @@ async function createAssignment({ siteId, assignedTo, assignedBy }) {
   return result.rows[0];
 }
 
+// A contact linked to an account (same email, or same name when the contact has no email) is a
+// cleaner only while that account's role is 'cleaner'. Contacts linked to an employee or admin
+// account are hidden from the cleaner list and can't be assigned; they come back if the role is
+// changed back to cleaner. Contacts with no account (typed in by hand) are always listed.
+const NOT_LINKED_TO_NON_CLEANER = `NOT EXISTS (
+       SELECT 1 FROM users u
+       WHERE u.role <> 'cleaner'
+         AND (
+           (c.email IS NOT NULL AND c.email <> '' AND
+             (LOWER(u.email) = LOWER(c.email) OR LOWER(u.username) = LOWER(c.email)))
+           OR ((c.email IS NULL OR c.email = '')
+             AND (LOWER(u.full_name) = LOWER(c.name) OR LOWER(u.username) = LOWER(c.name)))
+         )
+     )`;
+
 async function listCleaners() {
-  const result = await pool.query('SELECT * FROM cleaners ORDER BY name');
+  const result = await pool.query(`SELECT c.* FROM cleaners c WHERE ${NOT_LINKED_TO_NON_CLEANER} ORDER BY c.name`);
   return result.rows;
+}
+
+async function isAssignableCleaner(cleanerId) {
+  const result = await pool.query(
+    `SELECT 1 FROM cleaners c WHERE c.cleaner_id = $1 AND ${NOT_LINKED_TO_NON_CLEANER}`,
+    [cleanerId]
+  );
+  return result.rowCount > 0;
+}
+
+// Every active cleaner account gets a contact (used on startup so existing accounts are covered).
+async function syncAllCleanerAccounts() {
+  const result = await pool.query(
+    `SELECT user_id, username, email, full_name, contact_number, role FROM users
+     WHERE role = 'cleaner' AND is_active = TRUE`
+  );
+  for (const user of result.rows) await syncCleanerForUser(user);
+  return result.rows.length;
 }
 
 async function getCleanerById(cleanerId) {
@@ -930,7 +964,7 @@ module.exports = {
   insertClearEvent, getLastClearForSite, getSiteClearHistory, getSiteActivity, addSiteNote,
   getLatestPredictionForSite,
   createAssignment, getPendingAssignmentsForUser, completeAssignment,
-  listCleaners, getCleanerById, createCleaner, updateCleaner, deleteCleaner, assignCleaner,
+  listCleaners, isAssignableCleaner, syncAllCleanerAccounts, getCleanerById, createCleaner, updateCleaner, deleteCleaner, assignCleaner,
   getSiteReports, getDashboardSettings, updateDashboardSettings,
   getAlertCandidates, claimAlert, clearAlertState,
 };

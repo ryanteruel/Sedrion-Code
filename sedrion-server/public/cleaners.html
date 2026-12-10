@@ -65,9 +65,10 @@
     async function loadAccountsPicker() {
       try {
         const users = await j('/api/users');
-        accounts = users.filter(u => u.is_active !== false);
+        // Only cleaner accounts can be added as cleaner contacts.
+        accounts = users.filter(u => u.is_active !== false && u.role === 'cleaner');
         const picker = $('account-picker');
-        picker.innerHTML = '<option value="">— Select an account to auto-fill Name &amp; Email —</option>' +
+        picker.innerHTML = '<option value="">— Select a cleaner account to auto-fill Name &amp; Email —</option>' +
           accounts.map(u => {
             const email = u.email || (u.username && u.username.includes('@') ? u.username : '');
             const label = `${u.full_name || u.username} (${u.role})${email ? ` · ${email}` : ''}`;
@@ -179,7 +180,7 @@
     (async () => {
       const user = await who();
       if (user.role !== 'admin') return location.replace('/dashboard.html');
-      await loadAccountsPicker();   // accounts first, so the "Sees jobs in app?" column can match them
+      await loadAccountsPicker();
       await loadCleaners();
     })();
   </script>

@@ -548,6 +548,11 @@ async function start() {
     try {
       const updated = await db.updateUserRole(req.params.userId, role);
       if (!updated) return res.status(404).json({ error: 'Account not found.' });
+      // Becoming a cleaner adds a cleaner contact; any other role hides it from the cleaner list
+      // (db.listCleaners filters by role), so the change shows up straight away.
+      if (updated.role === 'cleaner' && updated.is_active !== false) {
+        await db.syncCleanerForUser(updated).catch(syncErr => console.error('[CLEANER SYNC ERROR]', syncErr.message));
+      }
       res.json(updated);
     } catch (err) {
       console.error(err);
@@ -1125,6 +1130,9 @@ async function start() {
       if (!site) return res.status(404).json({ error: 'Site not found.' });
       const cleaner = await db.getCleanerById(cleanerId);
       if (!cleaner) return res.status(404).json({ error: 'Cleaner not found.' });
+      if (!(await db.isAssignableCleaner(cleanerId))) {
+        return res.status(400).json({ error: `${cleaner.name}'s account is no longer a cleaner, so they can't be assigned.` });
+      }
       const assignment = await db.assignCleaner({
         siteId: site.site_id,
         cleanerId,
@@ -1393,6 +1401,8 @@ async function start() {
   evaluateAlerts().catch(err => console.error('[ALERT CHECK ERROR]', err));
   db.ensureIndexes()
     .then(() => console.log('[db] indexes ready'))
+    .then(() => db.syncAllCleanerAccounts())
+    .then(n => console.log(`[db] cleaner contacts synced for ${n} cleaner account(s)`))
     .catch(err => console.error('[db] could not create indexes:', err.message));
   app.listen(PORT, () => console.log(`Sedrion server running on http://localhost:${PORT}`));
 }
