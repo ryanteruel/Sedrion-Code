@@ -1,0 +1,9 @@
+# Python packages for ml/train_model.py and ml/predict.py
+#   Install:  pip install -r ml/requirements.txt
+numpy>=2.0
+pandas>=2.2
+scikit-learn>=1.5
+joblib>=1.4
+psycopg2-binary>=2.9
+# Optional, only for `train_model.py --plots`
+# matplotlib>=3.8

@@ -326,6 +326,8 @@ async function ensureIndexes() {
   await pool.query('ALTER TABLE nodes ADD COLUMN IF NOT EXISTS requested_at TIMESTAMPTZ');
   // Per-site empty distance (mm). NULL = use the global empty_mm from Settings.
   await pool.query('ALTER TABLE sites ADD COLUMN IF NOT EXISTS empty_mm INTEGER');
+  // Which method ml/predict.py used: 'hybrid_rf' (Random Forest correction) or 'physics'.
+  await pool.query('ALTER TABLE predictions ADD COLUMN IF NOT EXISTS model TEXT');
 }
 
 // ---------- Detected-but-unregistered sensors ----------

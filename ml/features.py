@@ -5,15 +5,20 @@ train_model.py and predict.py BOTH import this file, so the features are compute
 exactly the same way when training and when predicting live. Do not copy this logic.
 
 Hybrid model in one line:
-    physics_hours = (tof_now - FULL_MM) / fill_rate          (how fast it is filling NOW)
+    physics_hours = (tof_now - full_mm) / fill_rate          (how fast it is filling NOW)
     prediction    = physics_hours * RF(features)             (RF learns the correction)
+
+Empty/full distances are PER SITE, the same calibration the dashboard uses (Edit site on the
+site page, and the global empty distance in Settings). sedrion_db.site_calibration() reads them.
 """
 import numpy as np
 import pandas as pd
 
+# Used only when a site has no calibration of its own. Same defaults as sedrion-server/fullness.js.
+DEFAULT_EMPTY_MM = 207   # ToF reading when the bucket / drain is empty
+DEFAULT_FULL_MM  = 50    # ToF reading that counts as FULL
+
 # ================= SET THESE TO MATCH YOUR RIG, THEN DO NOT CHANGE THEM =================
-EMPTY_MM  = 500      # ToF reading when the bucket / drain is empty
-FULL_MM   = 100      # ToF reading that counts as FULL (the number written in your notebook)
 SAMPLE_INTERVAL_S = 5   # seconds between readings (CYCLE_MS in the node firmware). 300 = every 5 min
 SHORT_MIN = 3        # wanted short fill-rate window in minutes (about 10% of a typical cycle)
 LONG_MIN  = 10       # wanted long fill-rate window in minutes  (about 40% of a typical cycle)
@@ -39,8 +44,11 @@ FEATURES = ["rate_short", "rate_long", "rate_accel", "pct_full", "time_since_cle
 
 
 def config_snapshot():
+    # Calibration is per site now (pct_full and remaining_mm are computed with each site's own
+    # numbers), so it is not part of the model's settings. Models trained before this change
+    # carry EMPTY_MM/FULL_MM instead and are rejected, which forces a retrain.
     return {
-        "EMPTY_MM": EMPTY_MM, "FULL_MM": FULL_MM, "SAMPLE_INTERVAL_S": SAMPLE_INTERVAL_S,
+        "CALIBRATION": "per-site", "SAMPLE_INTERVAL_S": SAMPLE_INTERVAL_S,
         "SHORT_WIN": SHORT_WIN, "LONG_WIN": LONG_WIN,
         "MIN_RATE": MIN_RATE, "MAX_HOURS": MAX_HOURS, "MEDIAN_N": MEDIAN_N,
         "MIN_POINTS": MIN_POINTS, "FEATURES": list(FEATURES),
@@ -63,10 +71,11 @@ def _fill_rate(t_h, y, i, window_h):
     return -float(slope)
 
 
-def feature_row(t_h, tof_s, i):
+def feature_row(t_h, tof_s, i, full_mm=DEFAULT_FULL_MM, empty_mm=DEFAULT_EMPTY_MM):
     """Features at reading i of ONE cycle.
     t_h   : hours since the cycle started (sorted numpy array)
     tof_s : smoothed ToF readings in mm (same length)
+    full_mm / empty_mm : this site's calibration
     Returns a dict, or None if there is not enough history to measure a fill rate yet."""
     rate_short = _fill_rate(t_h, tof_s, i, SHORT_WIN / 60.0)
     if np.isnan(rate_short):
@@ -79,8 +88,9 @@ def feature_row(t_h, tof_s, i):
         # "is the debris flow speeding up?"  (starting from ~0 counts as speeding up)
         accel = float(np.clip(rate_short / max(rate_long, MIN_RATE), 0.0, 5.0))
 
-    remaining = max(tof_s[i] - FULL_MM, 0.0)
-    pct_full = float(np.clip((EMPTY_MM - tof_s[i]) / (EMPTY_MM - FULL_MM), 0.0, 1.0))
+    remaining = max(tof_s[i] - full_mm, 0.0)
+    span = empty_mm - full_mm
+    pct_full = float(np.clip((empty_mm - tof_s[i]) / span, 0.0, 1.0)) if span > 0 else 0.0
 
     if rate_short >= MIN_RATE:
         physics_hours = min(remaining / rate_short, MAX_HOURS)
@@ -99,7 +109,7 @@ def feature_row(t_h, tof_s, i):
     }
 
 
-def cycle_features(df, cycle_start):
+def cycle_features(df, cycle_start, full_mm=DEFAULT_FULL_MM, empty_mm=DEFAULT_EMPTY_MM):
     """Feature rows for one cycle. df needs columns `time` (tz-aware) and `tof_mm`.
     One row per EVAL_EVERY_S seconds, starting once a fill rate can be measured."""
     df = df.sort_values("time").reset_index(drop=True)
@@ -111,7 +121,7 @@ def cycle_features(df, cycle_start):
     for i in range(len(df)):
         if (t_h[i] - last_t) * 3600.0 < EVAL_EVERY_S:
             continue
-        r = feature_row(t_h, tof_s, i)
+        r = feature_row(t_h, tof_s, i, full_mm, empty_mm)
         if r is None:
             continue
         rows.append(r)
@@ -123,13 +133,13 @@ def cycle_features(df, cycle_start):
     return out
 
 
-def hours_to_full(df, cycle_start):
-    """Hours from cycle start until the smoothed ToF first reaches FULL_MM. None if it never does."""
+def hours_to_full(df, cycle_start, full_mm=DEFAULT_FULL_MM):
+    """Hours from cycle start until the smoothed ToF first reaches full_mm. None if it never does."""
     df = df.sort_values("time").reset_index(drop=True)
     if df.empty:
         return None
     tof_s = smooth_tof(df["tof_mm"].to_numpy())
-    hit = np.flatnonzero(tof_s <= FULL_MM)
+    hit = np.flatnonzero(tof_s <= full_mm)
     if len(hit) == 0:
         return None
     return float((df["time"].iloc[hit[0]] - cycle_start).total_seconds() / 3600.0)

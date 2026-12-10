@@ -99,6 +99,18 @@ const left = h => h == null
     ? h.toFixed(1) + ' hours left'
     : (h / 24).toFixed(1) + ' days left';
 
+// Which method ml/predict.py used (predictions.model). Empty for predictions made before it was recorded.
+function predictionMethodName(prediction) {
+  const model = prediction && prediction.model;
+  if (model === 'hybrid_rf') return 'Random Forest hybrid';
+  if (model === 'physics') return 'Physics estimate';
+  return '';
+}
+const predictionMethodText = prediction => {
+  const name = predictionMethodName(prediction);
+  return name ? ' · ' + name : '';
+};
+
 function relativeTime(value) {
   if (!value) return 'Unknown';
   const timestamp = new Date(value).getTime();

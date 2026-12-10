@@ -8,3 +8,7 @@ node_modules/
 sedrion-server/public/uploads/*
 !sedrion-server/public/uploads/site_5_1794583388573.jfif
 sedrion-server/.upload-tmp/
+
+# Python bytecode and ML training outputs (the trained model in ml/models/ IS committed)
+__pycache__/
+ml/reports/

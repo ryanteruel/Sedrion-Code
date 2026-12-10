@@ -645,7 +645,8 @@
       $('clr').textContent = d.lastClear
         ? `${relativeTime(d.lastClear.cleared_at)} · ${new Date(d.lastClear.cleared_at).toLocaleString()}`
         : 'No clearing logged yet';
-      $('pred').textContent = left(d.prediction && d.prediction.predicted_hours_remaining);
+      $('pred').textContent = left(d.prediction && d.prediction.predicted_hours_remaining) +
+        predictionMethodText(d.prediction);
       const clearedAfterReading = d.lastClear && l && new Date(d.lastClear.cleared_at) > new Date(l.time);
       const warning = $('sensor-warning');
       if (d.lastClear && d.lastClear.verification_status === 'needs_review') {

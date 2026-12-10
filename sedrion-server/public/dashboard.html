@@ -685,6 +685,9 @@
         const forecastText = detail.prediction
           ? left(detail.prediction.predicted_hours_remaining)
           : 'Needs more readings to predict';
+        const forecastMethod = predictionMethodName(detail.prediction);
+        const forecastTip = 'Estimated from recent sensor readings and site history.' +
+          (forecastMethod ? ` Method: ${forecastMethod}.` : '');
         const badges = (detail.nodes || []).map(node => sensorBadge(detail, node)).join(' ');
         // The battery line shows the reporting sensor; also flag any other sensor here that is low.
         const lowOthers = (detail.nodes || []).filter(node => node !== activeNode &&
@@ -715,7 +718,7 @@
               <div class="t">${statusMarkup(state)}</div>
             </div>
             <div class="row-battery">${badges}<br>${batText(batteryMv)}${lowMarkup}${rainMarkup}<span class="battery-note ${stale ? 'last-seen-warning' : 'mute'}" title="${seenAt ? esc(new Date(seenAt).toLocaleString()) : ''}">${esc(seenLabel)}</span></div>
-            <div class="mute row-forecast"><span class="info" title="Estimated from recent sensor readings and site history." aria-label="Estimated from recent sensor readings and site history">ⓘ</span> ${esc(forecastText)}</div>
+            <div class="mute row-forecast"><span class="info" title="${esc(forecastTip)}" aria-label="${esc(forecastTip)}">ⓘ</span> ${esc(forecastText)}</div>
             <span class="row-arrow" aria-hidden="true">›</span>
           </${tag}>`;
       }).join('') || `<p class="mute" style="padding:1.3rem">${details.length ? 'No sites match these filters.' : 'No sites yet. Add the first one to start monitoring.'}</p>`;

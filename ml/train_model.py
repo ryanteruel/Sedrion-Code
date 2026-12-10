@@ -5,19 +5,18 @@ SEDRION training - hybrid model (physics estimate x Random Forest correction), r
   RF learns     ratio = true_hours_until_full / physics_hours   (usually near 1)
   prediction    = physics_hours * ratio
 
-Data used: sensor_readings + maintenance_events ("Mark as cleared" button).
-One CYCLE = from one clear to the next. A cycle only counts if the ToF reached FULL_MM in it.
+Data used: sensor_readings (test readings excluded) + maintenance_events ("Mark as cleared" button).
+One CYCLE = from one clear to the next. A cycle only counts if the ToF reached that site's full
+distance (full_mm, set with "Edit site") in it. Each site's own empty/full calibration is used.
 
 Honest evaluation: whole cycles are held out (never random rows), and the hybrid is compared
 against physics-only and a plain RF on raw hours.
 
+Run from the database (reads DATABASE_URL from Sedrion-Code/.env, like the Node server):
+       npm run train                    (or: python ml/train_model.py, add --plots for plots)
 Run from CSV exports (no database needed):
-       python train_model.py --readings sensor_readings.csv --clears maintenance_events.csv --plots
-Run from the database (set DATABASE_URL first, see below):
-       python train_model.py            (add --plots to save predicted-vs-actual plots per cycle)
-
-Windows PowerShell:  $env:DATABASE_URL="postgresql://...?sslmode=require"
-Windows cmd:         set DATABASE_URL=postgresql://...?sslmode=require
+       python train_model.py --readings sensor_readings.csv --clears maintenance_events.csv [--sites sites.csv] --plots
+       sites.csv (optional) needs columns: site_id, full_mm, empty_mm. Without it the defaults are used.
 """
 import os
 import sys
@@ -31,6 +30,7 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.model_selection import LeaveOneGroupOut, GroupKFold
 
 import features as F
+import sedrion_db
 
 warnings.filterwarnings("ignore", message="pandas only supports SQLAlchemy")
 
@@ -52,31 +52,47 @@ def new_rf():
 
 # ---------------------------------------------------------------- data
 def load_data():
-    url = os.environ.get("DATABASE_URL")
-    if not url:
-        sys.exit("DATABASE_URL is not set. Set it to your database URL (end it with ?sslmode=require).")
-    import psycopg2
-    conn = psycopg2.connect(url)
+    """Returns (readings, clears, calibration) from the database."""
+    conn = sedrion_db.connect()
+    # Readings tagged as test data are hidden on the dashboard, so they are left out here too.
     readings = pd.read_sql(
-        "SELECT time, node_id, site_id, tof_mm FROM sensor_readings WHERE tof_mm >= 0 ORDER BY time", conn)
+        "SELECT time, node_id, site_id, tof_mm FROM sensor_readings "
+        "WHERE tof_mm >= 0 AND is_test = FALSE ORDER BY time", conn)
     clears = pd.read_sql("SELECT site_id, cleared_at FROM maintenance_events ORDER BY cleared_at", conn)
+    calibration = sedrion_db.site_calibration(conn)
     conn.close()
-    return _clean(readings, clears)
+    return (*_clean(readings, clears), calibration)
 
 
-def load_csv(readings_path, clears_path):
-    """Same data as load_data(), from two exported CSV files.
+def load_csv(readings_path, clears_path, sites_path=None):
+    """Same data as load_data(), from exported CSV files.
     readings CSV needs columns: time, node_id, site_id, tof_mm   (sensor_readings table)
-    clears   CSV needs columns: site_id, cleared_at              (maintenance_events table)"""
+    clears   CSV needs columns: site_id, cleared_at              (maintenance_events table)
+    sites    CSV (optional):    site_id, full_mm, empty_mm       (each site's calibration)"""
     readings = pd.read_csv(readings_path)
     clears = pd.read_csv(clears_path)
-    for name, df, need in (("readings", readings, {"time", "node_id", "site_id", "tof_mm"}),
-                           ("clears", clears, {"site_id", "cleared_at"})):
+    checks = [("readings", readings, {"time", "node_id", "site_id", "tof_mm"}),
+              ("clears", clears, {"site_id", "cleared_at"})]
+    sites = pd.read_csv(sites_path) if sites_path else None
+    if sites is not None:
+        checks.append(("sites", sites, {"site_id", "full_mm", "empty_mm"}))
+    for name, df, need in checks:
         missing = need - set(df.columns)
         if missing:
             sys.exit(f"The {name} CSV is missing column(s): {sorted(missing)}. "
                      f"Columns found: {list(df.columns)}")
-    return _clean(readings, clears)
+    if "is_test" in readings.columns:
+        readings = readings[~readings["is_test"].astype(str).str.lower().isin(["true", "t", "1"])]
+    calibration = {}
+    if sites is None:
+        print(f"  no --sites CSV: using default calibration (full {F.DEFAULT_FULL_MM} mm, "
+              f"empty {F.DEFAULT_EMPTY_MM} mm) for every site")
+    else:
+        for row in sites.itertuples():
+            full = F.DEFAULT_FULL_MM if pd.isna(row.full_mm) else float(row.full_mm)
+            empty = F.DEFAULT_EMPTY_MM if pd.isna(row.empty_mm) else float(row.empty_mm)
+            calibration[int(row.site_id)] = (full, empty)
+    return (*_clean(readings, clears), calibration)
 
 
 def _clean(readings, clears):
@@ -115,18 +131,20 @@ def iter_cycles(node_df, clear_times):
             yield start, end, seg
 
 
-def build_dataset(readings, clears):
+def build_dataset(readings, clears, calibration):
     frames = []
     for node_id, node_df in readings.groupby("node_id"):
         site_id = node_df["site_id"].iloc[-1]
+        full_mm, empty_mm = calibration.get(int(site_id), (F.DEFAULT_FULL_MM, F.DEFAULT_EMPTY_MM))
         clear_times = clears.loc[clears["site_id"] == site_id, "cleared_at"].tolist()
         for start, end, seg in iter_cycles(node_df, clear_times):
             cid = f"{node_id}@{start.strftime('%m-%d %H:%M')}"
-            t_full = F.hours_to_full(seg, start)
+            t_full = F.hours_to_full(seg, start, full_mm)
             if t_full is None:
-                print(f"  skipped {cid}: ToF never reached FULL_MM ({F.FULL_MM} mm) before it was cleared")
+                print(f"  skipped {cid}: ToF never reached site {site_id}'s full distance "
+                      f"({full_mm:g} mm) before it was cleared")
                 continue
-            rows = F.cycle_features(seg, start)
+            rows = F.cycle_features(seg, start, full_mm, empty_mm)
             if rows.empty:
                 print(f"  skipped {cid}: could not measure a fill rate")
                 continue
@@ -238,15 +256,15 @@ def main():
     if arg("--readings") or arg("--clears"):
         if not (arg("--readings") and arg("--clears")):
             sys.exit("CSV mode needs both:  --readings <file.csv> --clears <file.csv>")
-        readings, clears = load_csv(arg("--readings"), arg("--clears"))
+        readings, clears, calibration = load_csv(arg("--readings"), arg("--clears"), arg("--sites"))
     else:
-        readings, clears = load_data()
+        readings, clears, calibration = load_data()
     print(f"  {len(readings)} readings, {len(clears)} clear events")
 
-    df = build_dataset(readings, clears)
+    df = build_dataset(readings, clears, calibration)
     if df.empty:
         sys.exit("No usable cycles yet. You need readings plus 'Mark as cleared' events, and the ToF "
-                 f"must reach FULL_MM ({F.FULL_MM} mm) inside each cycle.")
+                 "must reach the site's full distance (full_mm) inside each cycle.")
     n_cycles = df["cycle_id"].nunique()
     print(f"  usable: {n_cycles} cycles, {len(df)} training rows")
 

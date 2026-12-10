@@ -1,4 +1,10 @@
 {
+  "scripts": {
+    "ml:install": "python -m pip install -r ml/requirements.txt",
+    "train": "python ml/train_model.py",
+    "predict": "python ml/predict.py",
+    "predict:loop": "python ml/predict.py --loop"
+  },
   "dependencies": {
     "bcrypt": "^6.0.0",
     "connect-pg-simple": "^10.0.0",
