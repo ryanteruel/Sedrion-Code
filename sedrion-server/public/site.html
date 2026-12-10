@@ -619,6 +619,7 @@
     const B = '/api/sites/' + encodeURIComponent(id);
     let me, chart, map, siteMarker, readings = [], chartRangeHours = 720, readingsLoadedRange = null;
     let streetViewLoaded = false;
+    let streetLocKey = null;
 
     function lastSeenForNode(node, latest) {
       const candidates = [
@@ -1118,6 +1119,14 @@
       try {
         const d = await j(B);
         show(d);
+        // Reload Street View when the site's location changed (e.g. moved in Edit site).
+        const locKey = `${d.site.lat},${d.site.lon}`;
+        if (streetViewLoaded && streetLocKey !== locKey) {
+          streetViewLoaded = false;
+          if (streetInfo) streetInfo = null;
+          $('streetview-frame').removeAttribute('src');
+        }
+        streetLocKey = locKey;
         // Don't reset the slider while an admin is adjusting it (this runs on every refresh).
         if (document.activeElement !== $('street-heading') && !streetViewLoaded) {
           $('street-heading').value = Math.round(d.site.heading ?? 0);
