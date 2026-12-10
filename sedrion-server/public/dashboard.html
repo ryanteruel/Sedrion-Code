@@ -682,7 +682,7 @@
           : 'Awaiting first reading';
         const fullness = percent == null
           ? state.code === 'awaiting' ? 'Awaiting first reading' : 'No fresh data'
-          : `${Math.round(percent)}% ${stale ? 'last known' : 'full'}`;
+          : `${Math.floor(percent)}% ${stale ? 'last known' : 'full'}`;
         const forecastText = detail.prediction
           ? left(detail.prediction.predicted_hours_remaining)
           : 'Needs more readings to predict';

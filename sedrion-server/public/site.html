@@ -147,8 +147,8 @@
     }
     .hero {
       display: grid;
-      grid-template-columns: 120px minmax(0, 1fr);
-      gap: 1.6rem;
+      grid-template-columns: 170px minmax(0, 1fr);
+      gap: 2rem;
       grid-column: 1 / -1;
     }
     .site-layout {
@@ -678,12 +678,13 @@
 
       const { fill: fillThreshold, warn: warnThreshold } = siteTh(s);
 
-      $('pc').textContent = ok ? Math.round(p) + '%' : '–';
+      // Floor, not round: 79.6% must not read "80%" while the status still says Getting full.
+      $('pc').textContent = ok ? Math.floor(p) + '%' : '–';
       $('gf').style.height = (p || 0) + '%';
       $('gf').style.setProperty('--c', t.c);
 
       $('st').textContent = siteState === 'unknown'
-        ? (ok ? `? Unknown · no fresh reading; last known ${Math.round(p)}% full` : '? Unknown · no fresh reading')
+        ? (ok ? `? Unknown · no fresh reading; last known ${Math.floor(p)}% full` : '? Unknown · no fresh reading')
         : siteState === 'awaiting'
           ? '◷ Awaiting first reading'
           : ok ? `${p >= fillThreshold ? '●' : p >= warnThreshold ? '⚠' : '✓'} ${t.w}` : '⚠ Sensor reading needs checking';
