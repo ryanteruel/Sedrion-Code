@@ -313,7 +313,7 @@ void handleIncomingLoRa() {
       if (cmd.cmdType == CMD_SET_MODE) {
         currentMode = (cmd.argValue == MODE_CHARGING) ? MODE_CHARGING : MODE_OPERATIONAL;
         Serial.print("[CMD] Switched mode -> ");
-        Serial.println(currentMode == MODE_CHARGING ? "CHARGING (LoRa RX-only + ESP-NOW)" : "OPERATIONAL (LoRa TX/RX)");
+        Serial.println(currentMode == MODE_CHARGING ? "CHARGING (battery only, every 60 s, LoRa + ESP-NOW)" : "OPERATIONAL (LoRa TX/RX)");
 
         if (currentMode == MODE_CHARGING) {
           relayCount = 0;          // docked nodes do not relay
@@ -429,10 +429,14 @@ void loop() {
       // 2. Then forward whatever was heard and queued since the last cycle
       forwardQueuedPackets();
     } else {
-      // Charging: LoRa stays in RX-only; only the battery level goes out over ESP-NOW, once a minute
+      // Charging: battery-only report once a minute.
+      //  - over LoRa, so the dashboard gets it through the mesh even when the dock is far from the gateway
+      //  - over ESP-NOW, for the charging station's LCD and LEDs
+      int state = txLoRa((uint8_t*)&pkt, sizeof(pkt));
       broadcastEspNow(pkt);
-      Serial.printf("[CHARGING / ESP-NOW] battery=%umV (next report in %us, LoRa listening only)\n",
-                    pkt.batteryMV, (unsigned)(CHARGING_CYCLE_MS / 1000));
+      Serial.printf("[CHARGING] battery=%umV  LoRa %s + ESP-NOW (next report in %us)\n",
+                    pkt.batteryMV, state == RADIOLIB_ERR_NONE ? "OK" : "FAILED",
+                    (unsigned)(CHARGING_CYCLE_MS / 1000));
     }
   }
 }
