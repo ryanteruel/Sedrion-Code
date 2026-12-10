@@ -569,7 +569,7 @@ async function start() {
     }
   });
 
-  app.get('/api/cleaners', auth.requireAdmin, async (req, res) => {
+  app.get('/api/cleaners', auth.requireRole('admin', 'employee'), async (req, res) => {
     try {
       res.json(await db.listCleaners());
     } catch (err) {
@@ -1058,7 +1058,7 @@ async function start() {
   });
 
   // Employees are dashboard viewers: they can read everything but not log notes or clearings.
-  app.post('/api/sites/:siteId/activity', auth.requireRole('admin', 'cleaner'), async (req, res) => {
+  app.post('/api/sites/:siteId/activity', auth.requireRole('admin', 'employee', 'cleaner'), async (req, res) => {
     const note = String(req.body.note || '').trim();
     if (!note) return res.status(400).json({ error: 'A note is required.' });
     try {
@@ -1099,7 +1099,7 @@ async function start() {
   });
 
   // ---------- Assign a cleaner ----------
-  app.post('/api/sites/:siteId/assign', auth.requireAdmin, async (req, res) => {
+  app.post('/api/sites/:siteId/assign', auth.requireRole('admin', 'employee'), async (req, res) => {
     const { assignedTo } = req.body;
     if (!assignedTo) return res.status(400).json({ error: 'assignedTo (user_id) required' });
     try {
@@ -1115,7 +1115,7 @@ async function start() {
     }
   });
 
-  app.post('/api/sites/:siteId/cleaner-assignments', auth.requireAdmin, async (req, res) => {
+  app.post('/api/sites/:siteId/cleaner-assignments', auth.requireRole('admin', 'employee'), async (req, res) => {
     const cleanerId = Number(req.body.cleanerId);
     if (!Number.isInteger(cleanerId) || cleanerId < 1) {
       return res.status(400).json({ error: 'Choose a cleaner from the contacts list.' });
