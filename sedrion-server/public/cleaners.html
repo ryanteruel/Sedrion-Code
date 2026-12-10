@@ -12,6 +12,8 @@
     th,td { text-align:left; padding:.7rem; border-bottom:1px solid var(--line); }
     th { background:#e5eceb; }
     .actions { display:flex; gap:.4rem; flex-wrap:wrap; }
+    .row-actions { display:flex; gap:.4rem; flex-wrap:nowrap; align-items:center; }
+    .row-actions .btn { min-width:84px; text-align:center; justify-content:center; padding-left:.7rem; padding-right:.7rem; white-space:nowrap; }
     .form-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.8rem; }
     @media(max-width:700px) { .form-grid { grid-template-columns:1fr; } }
   </style>
@@ -106,7 +108,7 @@
           return `<tr>
           <td>${esc(cleaner.name)}</td><td>${esc(cleaner.phone || '—')}</td><td>${esc(cleaner.email || '—')}</td>
           <td>${linked}</td>
-          <td><div class="actions">
+          <td><div class="row-actions">
             <button class="btn alt" type="button" onclick="editCleaner('${esc(cleaner.cleaner_id)}')">Edit</button>
             <button class="btn alt" type="button" onclick="removeCleaner('${esc(cleaner.cleaner_id)}')">Remove</button>
           </div></td>
