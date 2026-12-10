@@ -54,6 +54,8 @@ client.on('message', async (topic, message) => {
     if (topic === DATA_TOPIC) {
       const tofMm = pick(d, 'tof_mm', 'tofMM', 'tof');
       const packetId = pick(d, 'packet_id', 'packetId', 'packetID');
+      // Charging nodes send battery-only reports (tof_mm = -1); the battery topic handles those.
+      if (pick(d, 'mode') === 'charging') return;
       // Skip failed ToF reads (-1) and malformed packets instead of storing junk
       if (tofMm == null || tofMm < 0 || packetId == null) {
         console.warn('Dropped: invalid ToF or packet id');
