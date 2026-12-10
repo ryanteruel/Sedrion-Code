@@ -17,6 +17,17 @@ function fullnessPercent(reading, site = {}, defaultEmptyMm = DEFAULTS.empty_mm)
   return Math.max(0, Math.min(100, (empty - distance) / (empty - full) * 100));
 }
 
+// A site's own thresholds where set (sites.warn_threshold / fill_threshold), otherwise the
+// global Settings values. Always returns warn < fill.
+function siteThresholds(site = {}, settings = {}) {
+  const globalFill = Number(settings.fill_threshold ?? DEFAULTS.fill_threshold);
+  const globalWarn = Number(settings.warn_threshold ?? DEFAULTS.warn_threshold);
+  const fill = site && site.fill_threshold != null ? Number(site.fill_threshold) : globalFill;
+  let warn = site && site.warn_threshold != null ? Number(site.warn_threshold) : globalWarn;
+  if (!(warn < fill)) warn = Math.max(0, fill - 10);
+  return { fill, warn };
+}
+
 // Normalises the raw dashboard_settings row into numbers with defaults.
 function normaliseSettings(raw = {}) {
   return {
@@ -32,4 +43,4 @@ function normaliseSettings(raw = {}) {
   };
 }
 
-module.exports = { DEFAULTS, fullnessPercent, normaliseSettings };
+module.exports = { DEFAULTS, fullnessPercent, normaliseSettings, siteThresholds };

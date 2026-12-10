@@ -368,13 +368,13 @@
         <span class="ok">✓ Normal: below ${warn}% full</span>
         <span class="warn">⚠ Getting full: ${warn}–${fill - 1}%</span>
         <span class="bad">● Needs clearing: ${fill}% or more</span>
+        <span class="mute">Default levels; a site with its own calibration uses its own.</span>
         <span class="mute">? Unknown / No fresh reading</span>
         <span class="mute">◷ Awaiting first reading</span>`;
     }
 
     function siteState(detail) {
-      const fill = Number(window.sedrionThresholds?.fill_threshold ?? 80);
-      const warn = Number(window.sedrionThresholds?.warn_threshold ?? 50);
+      const { fill, warn } = siteTh(detail.site);
       const reading = detail.latest;
       const distance = Number(reading && reading.tof_mm);
       const valid = Boolean(reading) && Number.isFinite(distance) && distance >= 0;
@@ -669,7 +669,8 @@
         const reading = detail.latest;
         const state = siteState(detail);
         const percent = state.percent;
-        const color = tone(percent);
+        const color = tone(percent, site);
+        const { fill, warn } = siteTh(site);
         const activeNode = (detail.nodes || []).find(node => reading && node.node_id === reading.node_id) || (detail.nodes || [])[0];
         const batteryMv = activeNode && activeNode.battery_mv != null
           ? activeNode.battery_mv
@@ -1017,4 +1018,4 @@
     })();
   </script>
 </body>
-</html>
+</html>

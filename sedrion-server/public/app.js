@@ -81,9 +81,16 @@ const pct = (t, s) => {
   return Math.max(0, Math.min(100, (e - t) / (e - f) * 100));
 };
 
-const tone = p => {
-  const fill = Number(window.sedrionThresholds?.fill_threshold ?? 80);
-  const warn = Number(window.sedrionThresholds?.warn_threshold ?? 50);
+// A site's own thresholds where set, else the global Settings ones (same rule as fullness.js).
+const siteTh = s => {
+  const fill = Number(s?.fill_threshold ?? window.sedrionThresholds?.fill_threshold ?? 80);
+  let warn = Number(s?.warn_threshold ?? window.sedrionThresholds?.warn_threshold ?? 50);
+  if (!(warn < fill)) warn = Math.max(0, fill - 10);
+  return { fill, warn };
+};
+
+const tone = (p, s) => {
+  const { fill, warn } = siteTh(s);
   return p == null
     ? { k: '', w: 'No reading', c: '#8a9aa8' }
     : p >= fill

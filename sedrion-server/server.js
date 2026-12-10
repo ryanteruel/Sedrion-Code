@@ -12,7 +12,7 @@ const session = require('express-session');
 const PgSession = require('connect-pg-simple')(session);
 const db = require('./db');
 const storage = require('./storage');
-const { fullnessPercent, normaliseSettings } = require('./fullness');
+const { fullnessPercent, normaliseSettings, siteThresholds } = require('./fullness');
 const auth = require('./auth');
 const mailer = require('./mailer');
 const sms = require('./sms');
@@ -125,14 +125,15 @@ const FILL_RESET_MARGIN = 10;
 
 async function evaluateSiteAlerts(settings, { site, latest, nodes }) {
   const readingPercent = fullnessPercent(latest, site, settings.empty_mm);
+  const { fill: fillThreshold } = siteThresholds(site, settings);
   const latestIsFresh = latest && Date.now() - new Date(latest.time).getTime() <= settings.silent_hours * 3600000;
   const fillKey = `${site.site_id}:fill`;
   let fillConfirmed = false;
-  if (latestIsFresh && readingPercent != null && readingPercent >= settings.fill_threshold) {
+  if (latestIsFresh && readingPercent != null && readingPercent >= fillThreshold) {
     const recent = await db.getRecentGoodReadingsForSite(site.site_id, FILL_CONFIRM_READINGS);
     fillConfirmed = recent.length >= FILL_CONFIRM_READINGS && recent.every(r => {
       const pct = fullnessPercent(r, site, settings.empty_mm);
-      return pct != null && pct >= settings.fill_threshold;
+      return pct != null && pct >= fillThreshold;
     });
   }
   if (fillConfirmed) {
@@ -149,7 +150,7 @@ async function evaluateSiteAlerts(settings, { site, latest, nodes }) {
         throw err;
       }
     }
-  } else if (latestIsFresh && readingPercent != null && readingPercent < settings.fill_threshold - FILL_RESET_MARGIN) {
+  } else if (latestIsFresh && readingPercent != null && readingPercent < fillThreshold - FILL_RESET_MARGIN) {
     await db.clearAlertState(fillKey);
   }
 
@@ -828,12 +829,100 @@ async function start() {
         }
       }
 
-      const updated = await db.updateSite(id, { name, lat, lon, fullMm, emptyMm, clearEmptyMm });
+      // warn_threshold / fill_threshold (% full): omitted = unchanged; null or blank = clear (use the
+      // global Settings value); otherwise a whole number from 10 to 100, with warn below fill.
+      const thresholdField = key => {
+        if (!Object.prototype.hasOwnProperty.call(req.body, key)) return { set: false };
+        const raw = req.body[key];
+        if (raw == null || String(raw).trim() === '') return { set: true, clear: true, value: null };
+        return { set: true, clear: false, value: Number(raw) };
+      };
+      const warnField = thresholdField('warn_threshold');
+      const fillField = thresholdField('fill_threshold');
+      for (const [field, label] of [[warnField, 'Getting full'], [fillField, 'Needs clearing']]) {
+        if (field.set && !field.clear && (!Number.isInteger(field.value) || field.value < 10 || field.value > 100)) {
+          return res.status(400).json({ error: `${label} threshold must be a whole number from 10 to 100%.` });
+        }
+      }
+      if (warnField.set || fillField.set) {
+        const [current, rawSettings] = await Promise.all([db.getSiteById(id), db.getDashboardSettings()]);
+        if (!current) return res.status(404).json({ error: 'Site not found' });
+        const next = {
+          warn_threshold: warnField.set ? warnField.value : current.warn_threshold,
+          fill_threshold: fillField.set ? fillField.value : current.fill_threshold,
+        };
+        const settings = normaliseSettings(rawSettings);
+        const effWarn = next.warn_threshold != null ? Number(next.warn_threshold) : settings.warn_threshold;
+        const effFill = next.fill_threshold != null ? Number(next.fill_threshold) : settings.fill_threshold;
+        if (effWarn >= effFill) {
+          return res.status(400).json({ error: `Getting full (${effWarn}%) must be below Needs clearing (${effFill}%).` });
+        }
+      }
+
+      const updated = await db.updateSite(id, {
+        name, lat, lon, fullMm, emptyMm, clearEmptyMm,
+        warnThreshold: warnField.set && !warnField.clear ? warnField.value : null,
+        fillThreshold: fillField.set && !fillField.clear ? fillField.value : null,
+        clearWarnThreshold: Boolean(warnField.clear),
+        clearFillThreshold: Boolean(fillField.clear),
+      });
       if (!updated) return res.status(404).json({ error: 'Site not found' });
       res.json(updated);
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'Failed to update site' });
+    }
+  });
+
+  // "Set empty level / full level from current reading": saves the median of the site's last few
+  // readings (past 15 minutes) as sites.empty_mm or sites.full_mm. Median, so one spike can't set it.
+  app.post('/api/sites/:siteId/calibrate', auth.requireAdmin, async (req, res) => {
+    try {
+      const id = parseInt(req.params.siteId, 10);
+      if (isNaN(id)) return res.status(400).json({ error: 'Invalid site id' });
+      const level = req.body && req.body.level;
+      if (level !== 'empty' && level !== 'full') {
+        return res.status(400).json({ error: "level must be 'empty' or 'full'." });
+      }
+      const site = await db.getSiteById(id);
+      if (!site) return res.status(404).json({ error: 'Site not found' });
+      const rows = await db.getRecentDistancesForSite(id, 5, 15);
+      if (rows.length < 3) {
+        return res.status(409).json({ error: 'Need at least 3 sensor readings from the last 15 minutes. Make sure the sensor is on and sending, then try again.' });
+      }
+      const values = rows.map(r => Number(r.tof_mm)).sort((a, b) => a - b);
+      const median = Math.round(values[Math.floor(values.length / 2)]);
+      const spread = values[values.length - 1] - values[0];
+      const settings = normaliseSettings(await db.getDashboardSettings());
+      let updated;
+      if (level === 'empty') {
+        const full = Number(site.full_mm ?? 50);
+        if (median < 100 || median > 2000) {
+          return res.status(400).json({ error: `Current reading is ${median} mm; an empty distance must be from 100 to 2000 mm.` });
+        }
+        if (median <= full) {
+          return res.status(400).json({ error: `Current reading (${median} mm) is not farther than the full distance (${full} mm). Is the bucket empty?` });
+        }
+        updated = await db.updateSite(id, { emptyMm: median });
+      } else {
+        const empty = Number(site.empty_mm ?? settings.empty_mm);
+        if (median < 0 || median > 1000) {
+          return res.status(400).json({ error: `Current reading is ${median} mm; a full distance must be from 0 to 1000 mm.` });
+        }
+        if (median >= empty) {
+          return res.status(400).json({ error: `Current reading (${median} mm) is not closer than the empty distance (${empty} mm). Is the bucket full?` });
+        }
+        updated = await db.updateSite(id, { fullMm: median });
+      }
+      await db.addSiteNote({
+        siteId: id,
+        actor: req.session.user.username || 'Admin',
+        note: `Sensor calibration: ${level} level set to ${median} mm from the current reading (${rows.length} readings, spread ${spread} mm).`,
+      }).catch(() => {});
+      res.json({ site: updated, level, value_mm: median, readings: rows.length, spread_mm: spread });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to calibrate site' });
     }
   });
 
@@ -1050,9 +1139,10 @@ async function start() {
       const settings = normaliseSettings(await db.getDashboardSettings());
       const readingFresh = latest && Date.now() - new Date(latest.time).getTime() <= settings.silent_hours * 3600000;
       const fullness = readingFresh ? fullnessPercent(latest, site, settings.empty_mm) : null;
+      const thresholds = siteThresholds(site, settings);
       const urgency = fullness == null ? 'No current sensor reading'
-        : fullness >= settings.fill_threshold ? 'Needs clearing'
-          : fullness >= settings.warn_threshold ? 'Getting full'
+        : fullness >= thresholds.fill ? 'Needs clearing'
+          : fullness >= thresholds.warn ? 'Getting full'
             : 'Normal';
       const locationLink = mapsLink(site);
       let delivery = 'unavailable';

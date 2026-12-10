@@ -1,5 +1,5 @@
 const db = require('./db');
-const { fullnessPercent, normaliseSettings } = require('./fullness');
+const { fullnessPercent, normaliseSettings, siteThresholds } = require('./fullness');
 
 // Routine measurement pushes go to every active user's topic, so keep them infrequent.
 // NTFY_MEASUREMENT_MINUTES=0 turns them off (threshold alerts still go out).
@@ -40,7 +40,7 @@ async function sendToAllTopics({ title, message, priority = 'default', tags = ''
 
 async function notifyReading({ nodeId, siteId, tofMm, rain, batteryMv, mode }) {
   const now = Date.now();
-  // Same calibration and thresholds as the dashboard (site full_mm, settings empty_mm/fill_threshold).
+  // Same calibration and thresholds as the dashboard (site full_mm/empty_mm, site or global fill_threshold).
   const [site, rawSettings] = await Promise.all([
     db.getSiteById(siteId).catch(() => null),
     db.getDashboardSettings().catch(() => ({})),
@@ -49,9 +49,10 @@ async function notifyReading({ nodeId, siteId, tofMm, rain, batteryMv, mode }) {
   const pct = fullnessPercent({ tof_mm: tofMm }, site || {}, settings.empty_mm);
   if (pct == null) return;
   const level = Math.round(pct);
+  const { fill: fillThreshold } = siteThresholds(site || {}, settings);
   const st = criticalState.get(nodeId) || { count: 0, alerted: false };
-  st.count = pct >= settings.fill_threshold ? st.count + 1 : 0;
-  if (st.alerted && pct < settings.fill_threshold - RESET_MARGIN) st.alerted = false;
+  st.count = pct >= fillThreshold ? st.count + 1 : 0;
+  if (st.alerted && pct < fillThreshold - RESET_MARGIN) st.alerted = false;
   const sendCritical = !st.alerted && st.count >= CONFIRM_READINGS;
   if (sendCritical) st.alerted = true;
   criticalState.set(nodeId, st);

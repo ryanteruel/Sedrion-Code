@@ -248,17 +248,25 @@ async function getSiteById(siteId) {
 
 // emptyMm follows full_mm (COALESCE: null leaves it unchanged). clearEmptyMm sets it back to
 // NULL so the site falls back to the global empty_mm setting.
-async function updateSite(siteId, { name, lat, lon, fullMm, emptyMm, clearEmptyMm = false }) {
+// warnThreshold / fillThreshold work the same way: null leaves them unchanged, the clear flags
+// set them back to NULL so the site uses the global Settings thresholds.
+async function updateSite(siteId, {
+  name, lat, lon, fullMm, emptyMm, clearEmptyMm = false,
+  warnThreshold, fillThreshold, clearWarnThreshold = false, clearFillThreshold = false,
+}) {
   const result = await pool.query(
     `UPDATE sites
      SET name = COALESCE($1, name),
          lat = COALESCE($2, lat),
          lon = COALESCE($3, lon),
          full_mm = COALESCE($4, full_mm),
-         empty_mm = CASE WHEN $7::boolean THEN NULL ELSE COALESCE($6, empty_mm) END
+         empty_mm = CASE WHEN $7::boolean THEN NULL ELSE COALESCE($6, empty_mm) END,
+         warn_threshold = CASE WHEN $10::boolean THEN NULL ELSE COALESCE($8, warn_threshold) END,
+         fill_threshold = CASE WHEN $11::boolean THEN NULL ELSE COALESCE($9, fill_threshold) END
      WHERE site_id = $5
      RETURNING *`,
-    [name ?? null, lat ?? null, lon ?? null, fullMm ?? null, siteId, emptyMm ?? null, clearEmptyMm === true]
+    [name ?? null, lat ?? null, lon ?? null, fullMm ?? null, siteId, emptyMm ?? null, clearEmptyMm === true,
+      warnThreshold ?? null, fillThreshold ?? null, clearWarnThreshold === true, clearFillThreshold === true]
   );
   return result.rows[0];
 }
@@ -326,6 +334,9 @@ async function ensureIndexes() {
   await pool.query('ALTER TABLE nodes ADD COLUMN IF NOT EXISTS requested_at TIMESTAMPTZ');
   // Per-site empty distance (mm). NULL = use the global empty_mm from Settings.
   await pool.query('ALTER TABLE sites ADD COLUMN IF NOT EXISTS empty_mm INTEGER');
+  // Per-site alert thresholds (% full). NULL = use the global Settings thresholds.
+  await pool.query('ALTER TABLE sites ADD COLUMN IF NOT EXISTS warn_threshold INTEGER');
+  await pool.query('ALTER TABLE sites ADD COLUMN IF NOT EXISTS fill_threshold INTEGER');
   // Which method ml/predict.py used: 'hybrid_rf' (Random Forest correction) or 'physics'.
   await pool.query('ALTER TABLE predictions ADD COLUMN IF NOT EXISTS model TEXT');
   // Readings flagged by the server-side spike filter (spikefilter.js). Kept for the record, but not
@@ -530,6 +541,20 @@ async function getLatestReadingForSite(siteId) {
   return result.rows[0];
 }
 
+// Recent valid distances for "set level from current reading": the last n readings of the site from
+// the past `minutes`, suspect ones included (a wrong calibration can make every reading look
+// implausible, which is exactly what calibrating fixes). The caller takes the median.
+async function getRecentDistancesForSite(siteId, n = 5, minutes = 15) {
+  const result = await pool.query(
+    `SELECT tof_mm, time, node_id FROM sensor_readings
+     WHERE site_id = $1 AND is_test = FALSE AND tof_mm >= 0
+       AND time >= NOW() - make_interval(mins => $3)
+     ORDER BY time DESC LIMIT $2`,
+    [siteId, n, minutes]
+  );
+  return result.rows;
+}
+
 // The last n accepted (non-suspect) readings of a site, newest first. Used by the alert debounce.
 async function getRecentGoodReadingsForSite(siteId, n = 3) {
   const result = await pool.query(
@@ -612,6 +637,11 @@ async function verifyClearAfterReading(siteId, tofMm) {
   const result = await pool.query(
     `WITH candidate AS (
        SELECT m.verification_id, m.tof_mm_before, s.full_mm,
+              COALESCE(
+                s.fill_threshold,
+                (SELECT (setting_value #>> '{}')::numeric FROM sedrion_settings WHERE setting_key = 'fill_threshold'),
+                80
+              )::numeric AS fill_threshold,
               -- Site calibration first, then the global Settings value, then the built-in default.
               COALESCE(
                 s.empty_mm,
@@ -631,7 +661,7 @@ async function verifyClearAfterReading(siteId, tofMm) {
        SET verification_checked_at = NOW(),
            verification_status = CASE
              WHEN $2 <= candidate.tof_mm_before
-               OR (candidate.empty_mm - $2) / NULLIF(candidate.empty_mm - COALESCE(candidate.full_mm, 50), 0) * 100.0 >= 80
+               OR (candidate.empty_mm - $2) / NULLIF(candidate.empty_mm - COALESCE(candidate.full_mm, 50), 0) * 100.0 >= candidate.fill_threshold
              THEN 'needs_review'
              ELSE 'cleared'
            END
@@ -896,7 +926,7 @@ module.exports = {
   createSite, getAllSites, getSitesSummary, getSiteById, updateSite, updateSiteHeading, deleteSite, updateSiteImage,
   createNode, getNodeById, getAllNodes, getSiteIdForNode, getNodesForSite, tareNode,
   setNodeMode, requestNodeMode, getPendingModeRequests, updateNodeTelemetry,
-  insertReading, getLatestReadingForSite, getRecentGoodReadingsForSite, getLastGoodReadingForNode, confirmReading, getSiteCalibrationForNode, getReadingHistoryForSite, deleteTestReadingsForSite,
+  insertReading, getLatestReadingForSite, getRecentGoodReadingsForSite, getRecentDistancesForSite, getLastGoodReadingForNode, confirmReading, getSiteCalibrationForNode, getReadingHistoryForSite, deleteTestReadingsForSite,
   insertClearEvent, getLastClearForSite, getSiteClearHistory, getSiteActivity, addSiteNote,
   getLatestPredictionForSite,
   createAssignment, getPendingAssignmentsForUser, completeAssignment,

@@ -20,6 +20,11 @@
       z-index: 1500;
     }
     .modal-bg.on { display: flex; }
+    .cal-grid { display:grid; grid-template-columns: 1fr 110px auto; gap:.25rem .6rem; align-items:center; }
+    .cal-grid label { font-weight:600; font-size:.9rem; }
+    .cal-grid input { padding:.45rem; border:1px solid var(--ink); font:inherit; width:100%; box-sizing:border-box; }
+    .cal-grid .cal-hint { grid-column: 1 / -1; margin:-.1rem 0 .55rem; font-size:.8rem; }
+    @media (max-width:520px) { .cal-grid { grid-template-columns: 1fr 1fr; } .cal-grid .btn { grid-column: 1 / -1; } }
     .modal-card {
       background: #fff;
       border: 2px solid var(--ink);
@@ -541,6 +546,45 @@
     </div>
   </div>
 
+  <div class="modal-bg" id="cal-modal" onclick="if(event.target===this)closeCalModal()">
+    <div class="modal-card" style="max-width:520px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.4rem">
+        <h2 style="margin:0">Sensor calibration</h2>
+        <button type="button" class="btn alt" style="padding:.25rem .6rem" onclick="closeCalModal()">✕</button>
+      </div>
+      <p class="mute" style="margin:.2rem 0 .8rem" id="cal-current">Current reading: –</p>
+
+      <div class="cal-grid">
+        <label for="cal-empty">Empty distance (mm)</label>
+        <input id="cal-empty" type="number" min="100" max="2000" step="1">
+        <button type="button" class="btn alt" onclick="calibrateFromReading('empty')">Use current reading</button>
+        <small class="mute cal-hint" id="cal-empty-hint">Blank = global setting</small>
+
+        <label for="cal-full">Full distance (mm)</label>
+        <input id="cal-full" type="number" min="0" max="1000" step="1">
+        <button type="button" class="btn alt" onclick="calibrateFromReading('full')">Use current reading</button>
+        <small class="mute cal-hint">Distance when the bucket counts as 100% full</small>
+
+        <label for="cal-warn">Getting full at (%)</label>
+        <input id="cal-warn" type="number" min="10" max="100" step="1">
+        <span></span>
+        <small class="mute cal-hint" id="cal-warn-hint">Blank = global setting</small>
+
+        <label for="cal-fill">Needs clearing at (%)</label>
+        <input id="cal-fill" type="number" min="10" max="100" step="1">
+        <span></span>
+        <small class="mute cal-hint" id="cal-fill-hint">Blank = global setting. Alerts go out at this level.</small>
+      </div>
+
+      <p class="mute" style="font-size:.85rem;margin:.8rem 0 0">"Use current reading" takes the median of the last few readings (past 15 minutes) and saves it right away. Do it with the bucket empty (or full) and the sensor in place.</p>
+
+      <div style="display:flex;justify-content:flex-end;gap:.6rem;margin-top:1rem">
+        <button type="button" class="btn alt" onclick="closeCalModal()">Cancel</button>
+        <button type="button" class="btn" onclick="saveCalibration()">Save</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"
@@ -603,14 +647,13 @@
       const distance = Number(l && l.tof_mm);
       const ok = Boolean(l) && Number.isFinite(distance) && distance >= 0;
       const p = ok ? pct(l.tof_mm, s) : null;
-      const t = tone(p);
+      const t = tone(p, s);
       const readingFresh = Boolean(ok && !isStale(l.time));
       const lastReadingStale = !readingFresh;
       const hasReported = d.nodes.some(node => lastSeenForNode(node, l)) || Boolean(l && l.time);
       const siteState = readingFresh ? 'fresh' : hasReported ? 'unknown' : 'awaiting';
 
-      const fillThreshold = Number(window.sedrionThresholds?.fill_threshold ?? 80);
-      const warnThreshold = Number(window.sedrionThresholds?.warn_threshold ?? 50);
+      const { fill: fillThreshold, warn: warnThreshold } = siteTh(s);
 
       $('pc').textContent = ok ? Math.round(p) + '%' : '–';
       $('gf').style.height = (p || 0) + '%';
@@ -946,8 +989,7 @@
         return Math.round(pct(value, s) * 10) / 10;
       });
       const rainData = visible.map(reading => (reading.rain ? 1 : 0));
-      const fillThreshold = Number(window.sedrionThresholds?.fill_threshold ?? 80);
-      const warnThreshold = Number(window.sedrionThresholds?.warn_threshold ?? 50);
+      const { fill: fillThreshold, warn: warnThreshold } = siteTh(s);
       const notes = [];
       if (zeroCount) notes.push(`${zeroCount} zero-mm ${zeroCount === 1 ? 'reading is' : 'readings are'} flagged.`);
       if (outlierCount) notes.push(`${outlierCount} extreme ${outlierCount === 1 ? 'reading is' : 'readings are'} hidden as likely outliers.`);
@@ -1063,7 +1105,82 @@
         }
       }
     }
-       let allCleaners = [];
+    // ---------- Sensor calibration (per-site empty/full distance and alert levels) ----------
+    function fillCalForm(site) {
+      const g = window.sedrionThresholds || {};
+      $('cal-empty').value = site.empty_mm != null ? site.empty_mm : '';
+      $('cal-full').value = site.full_mm != null ? site.full_mm : 50;
+      $('cal-warn').value = site.warn_threshold != null ? site.warn_threshold : '';
+      $('cal-fill').value = site.fill_threshold != null ? site.fill_threshold : '';
+      $('cal-empty').placeholder = String(g.empty_mm ?? 207);
+      $('cal-warn').placeholder = String(g.warn_threshold ?? 50);
+      $('cal-fill').placeholder = String(g.fill_threshold ?? 80);
+      $('cal-empty-hint').textContent = `Distance when the bucket is empty. Blank = global setting (${g.empty_mm ?? 207} mm).`;
+      $('cal-warn-hint').textContent = `Blank = global setting (${g.warn_threshold ?? 50}%).`;
+      $('cal-fill-hint').textContent = `Blank = global setting (${g.fill_threshold ?? 80}%). Alerts go out at this level.`;
+    }
+
+    async function updateCalCurrent() {
+      try {
+        const rows = await j(B + '/readings?limit=1');
+        const r = rows && rows[rows.length - 1];
+        $('cal-current').textContent = r
+          ? `Current reading: ${r.tof_mm} mm (Node ${r.node_id}, ${relativeTime(r.time)})`
+          : 'Current reading: none yet';
+      } catch (_) {
+        $('cal-current').textContent = 'Current reading: unavailable';
+      }
+    }
+
+    function openCalModal() {
+      const site = window.currentSite;
+      if (!site) return;
+      fillCalForm(site);
+      updateCalCurrent();
+      $('cal-modal').classList.add('on');
+    }
+
+    function closeCalModal() {
+      $('cal-modal').classList.remove('on');
+    }
+
+    async function calibrateFromReading(level) {
+      const what = level === 'empty' ? 'EMPTY' : 'FULL';
+      if (!confirm(`Save the current sensor reading as this site's ${what} level? Make sure the bucket is really ${level}.`)) return;
+      try {
+        const result = await j(B + '/calibrate', { level });
+        window.currentSite = result.site;
+        fillCalForm(result.site);
+        toast(`${level === 'empty' ? 'Empty' : 'Full'} level set to ${result.value_mm} mm (median of ${result.readings} readings).`);
+        refresh();
+      } catch (err) {
+        toast(err.message);
+      }
+    }
+
+    async function saveCalibration() {
+      const body = {
+        empty_mm: $('cal-empty').value.trim(),
+        warn_threshold: $('cal-warn').value.trim(),
+        fill_threshold: $('cal-fill').value.trim(),
+      };
+      const full = $('cal-full').value.trim();
+      if (full !== '') body.full_mm = Number(full);
+      for (const key of ['empty_mm', 'warn_threshold', 'fill_threshold']) {
+        if (body[key] !== '') body[key] = Number(body[key]);
+      }
+      try {
+        const updated = await j(B, body, 'PATCH');
+        window.currentSite = updated;
+        toast('Sensor calibration saved.');
+        closeCalModal();
+        refresh();
+      } catch (err) {
+        toast(err.message);
+      }
+    }
+
+    let allCleaners = [];
     let selectedCleanerId = null;
 
     async function openAssignModal() {
@@ -1223,23 +1340,15 @@
           if (!site) return;
           const nextName = prompt('Site name:', site.name);
           if (nextName === null) return;
-          const nextFull = prompt('Full distance from sensor (mm):', String(site.full_mm ?? 50));
-          if (nextFull === null) return;
-          // Pre-filled with this site's own value; blank means "use the global setting" (shown as the hint).
-          const globalEmpty = Number(window.sedrionThresholds?.empty_mm ?? 207);
-          const nextEmpty = prompt(
-            `Empty distance from sensor (mm), leave blank to use the global setting (currently ${globalEmpty} mm):`,
-            site.empty_mm != null ? String(site.empty_mm) : ''
-          );
-          if (nextEmpty === null) return;
           try {
-            await j(B, { name: nextName.trim(), full_mm: Number(nextFull), empty_mm: nextEmpty.trim() }, 'PATCH');
+            await j(B, { name: nextName.trim() }, 'PATCH');
             toast('Site updated.');
             refresh();
           } catch (err) {
             toast(err.message);
           }
         }, 'alt');
+        mk(a, 'Sensor calibration', openCalModal, 'alt');
         mk(a, 'Manage devices', () => { location.href = '/devices.html'; }, 'alt');
 
         mk(a, 'Assign a cleaner', openAssignModal, 'alt');
