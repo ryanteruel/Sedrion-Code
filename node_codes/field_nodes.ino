@@ -16,8 +16,7 @@
 #define NODE_TAG        "A1"
 
 // --- Timing (demo) ---
-#define CYCLE_MS         5000    // operational: send level + rain + battery every 5 s
-#define CHARGING_CYCLE_MS 60000  // charging: send battery only, once a minute
+#define CYCLE_MS         5000    // send own packet every 5 s
 #define CYCLE_JITTER_MS  300     // random 0-300 ms added to each cycle so boards never stay in lockstep
 
 // --- Mesh relay ---
@@ -257,15 +256,8 @@ TelemetryPacket buildTelemetryPacket() {
   pkt.msgType   = MSG_TELEMETRY;
   pkt.senderID  = DEVICE_ID;
   pkt.packetID  = nextPacketID++;
-  if (currentMode == MODE_CHARGING) {
-    // Battery-only report: the ToF and rain sensor are not read while charging.
-    // tofMM = -1 tells the server there is no level reading in this packet.
-    pkt.tofMM   = -1;
-    pkt.rain    = 0;
-  } else {
-    pkt.tofMM   = readToFMM();
-    pkt.rain    = readRainPercent();
-  }
+  pkt.tofMM     = readToFMM();
+  pkt.rain      = readRainPercent();
   pkt.batteryMV = readBatteryMV();
   pkt.mode      = currentMode;
   memset(pkt.nodeTag, 0, sizeof(pkt.nodeTag));
@@ -313,16 +305,13 @@ void handleIncomingLoRa() {
       if (cmd.cmdType == CMD_SET_MODE) {
         currentMode = (cmd.argValue == MODE_CHARGING) ? MODE_CHARGING : MODE_OPERATIONAL;
         Serial.print("[CMD] Switched mode -> ");
-        Serial.println(currentMode == MODE_CHARGING ? "CHARGING (battery only, every 60 s, LoRa + ESP-NOW)" : "OPERATIONAL (LoRa TX/RX)");
+        Serial.println(currentMode == MODE_CHARGING ? "CHARGING (LoRa RX-only + ESP-NOW)" : "OPERATIONAL (LoRa TX/RX)");
 
         if (currentMode == MODE_CHARGING) {
           relayCount = 0;          // docked nodes do not relay
-          tof.stopRanging();       // no level/rain readings while charging
           initEspNow();
-          forceReadNow = true;     // send the first battery report right away
         } else {
           stopEspNow();
-          tof.startRanging();
           forceReadNow = true;     // report right away in operational mode
         }
       } else if (cmd.cmdType == CMD_READ_NOW) {
@@ -411,8 +400,7 @@ void loop() {
 
   if (forceReadNow || due) {
     forceReadNow = false;
-    nextCycleAt  = now + (currentMode == MODE_CHARGING ? CHARGING_CYCLE_MS : CYCLE_MS)
-                   + random(0, CYCLE_JITTER_MS + 1);
+    nextCycleAt  = now + CYCLE_MS + random(0, CYCLE_JITTER_MS + 1);
 
     TelemetryPacket pkt = buildTelemetryPacket();
 
@@ -429,14 +417,10 @@ void loop() {
       // 2. Then forward whatever was heard and queued since the last cycle
       forwardQueuedPackets();
     } else {
-      // Charging: battery-only report once a minute.
-      //  - over LoRa, so the dashboard gets it through the mesh even when the dock is far from the gateway
-      //  - over ESP-NOW, for the charging station's LCD and LEDs
-      int state = txLoRa((uint8_t*)&pkt, sizeof(pkt));
+      // Charging: LoRa stays in RX-only; level and battery go out over ESP-NOW
       broadcastEspNow(pkt);
-      Serial.printf("[CHARGING] battery=%umV  LoRa %s + ESP-NOW (next report in %us)\n",
-                    pkt.batteryMV, state == RADIOLIB_ERR_NONE ? "OK" : "FAILED",
-                    (unsigned)(CHARGING_CYCLE_MS / 1000));
+      Serial.printf("[CHARGING / ESP-NOW] tof=%dmm bat=%umV (LoRa listening only)\n",
+                    pkt.tofMM, pkt.batteryMV);
     }
   }
 }
