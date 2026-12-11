@@ -394,7 +394,7 @@ async function start() {
         return res.status(403).json({ error: 'Your account is waiting for admin approval.' });
       }
 
-      if (!mailer.isConfigured()) {
+      if (!mailer.isRecoveryConfigured()) {
         return res.status(503).json({
           error: 'Email delivery is not configured on the server yet. An admin must add SMTP_USER and SMTP_PASS in Render Environment.',
         });
@@ -548,6 +548,11 @@ async function start() {
     try {
       const updated = await db.updateUserRole(req.params.userId, role);
       if (!updated) return res.status(404).json({ error: 'Account not found.' });
+      // Becoming a cleaner adds a cleaner contact; any other role hides it from the cleaner list
+      // (db.listCleaners filters by role), so the change shows up straight away.
+      if (updated.role === 'cleaner' && updated.is_active !== false) {
+        await db.syncCleanerForUser(updated).catch(syncErr => console.error('[CLEANER SYNC ERROR]', syncErr.message));
+      }
       res.json(updated);
     } catch (err) {
       console.error(err);
@@ -569,7 +574,7 @@ async function start() {
     }
   });
 
-  app.get('/api/cleaners', auth.requireAdmin, async (req, res) => {
+  app.get('/api/cleaners', auth.requireRole('admin', 'employee'), async (req, res) => {
     try {
       res.json(await db.listCleaners());
     } catch (err) {
@@ -1058,7 +1063,7 @@ async function start() {
   });
 
   // Employees are dashboard viewers: they can read everything but not log notes or clearings.
-  app.post('/api/sites/:siteId/activity', auth.requireRole('admin', 'cleaner'), async (req, res) => {
+  app.post('/api/sites/:siteId/activity', auth.requireRole('admin', 'employee', 'cleaner'), async (req, res) => {
     const note = String(req.body.note || '').trim();
     if (!note) return res.status(400).json({ error: 'A note is required.' });
     try {
@@ -1099,7 +1104,7 @@ async function start() {
   });
 
   // ---------- Assign a cleaner ----------
-  app.post('/api/sites/:siteId/assign', auth.requireAdmin, async (req, res) => {
+  app.post('/api/sites/:siteId/assign', auth.requireRole('admin', 'employee'), async (req, res) => {
     const { assignedTo } = req.body;
     if (!assignedTo) return res.status(400).json({ error: 'assignedTo (user_id) required' });
     try {
@@ -1115,7 +1120,9 @@ async function start() {
     }
   });
 
-  app.post('/api/sites/:siteId/cleaner-assignments', auth.requireAdmin, async (req, res) => {
+  // Site+cleaner pairs whose assignment request is in progress (stops simultaneous double clicks).
+  const assignLocks = new Set();
+  app.post('/api/sites/:siteId/cleaner-assignments', auth.requireRole('admin', 'employee'), async (req, res) => {
     const cleanerId = Number(req.body.cleanerId);
     if (!Number.isInteger(cleanerId) || cleanerId < 1) {
       return res.status(400).json({ error: 'Choose a cleaner from the contacts list.' });
@@ -1125,6 +1132,21 @@ async function start() {
       if (!site) return res.status(404).json({ error: 'Site not found.' });
       const cleaner = await db.getCleanerById(cleanerId);
       if (!cleaner) return res.status(404).json({ error: 'Cleaner not found.' });
+      if (!(await db.isAssignableCleaner(cleanerId))) {
+        return res.status(400).json({ error: `${cleaner.name}'s account is no longer a cleaner, so they can't be assigned.` });
+      }
+      // Ignore repeat clicks: the same cleaner on the same site within 2 minutes is not
+      // assigned (or notified) again. The lock also stops two clicks arriving at once.
+      const lockKey = `${site.site_id}:${cleanerId}`;
+      if (assignLocks.has(lockKey)) {
+        return res.status(409).json({ error: `${cleaner.name} is already being assigned to this site.` });
+      }
+      assignLocks.add(lockKey);
+      try {
+      const recent = await db.getRecentAssignment(site.site_id, cleanerId, 120);
+      if (recent) {
+        return res.status(200).json({ assignment: recent, duplicate: true, delivery: 'duplicate', notificationError: null });
+      }
       const assignment = await db.assignCleaner({
         siteId: site.site_id,
         cleanerId,
@@ -1176,6 +1198,9 @@ async function start() {
         console.warn(`[ASSIGNMENT NOTIFICATION SKIPPED] No configured delivery channel for cleaner ${cleaner.cleaner_id}`);
       }
       res.status(201).json({ assignment, delivery, notificationError });
+      } finally {
+        assignLocks.delete(lockKey);
+      }
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'Failed to assign cleaner.' });
@@ -1393,6 +1418,8 @@ async function start() {
   evaluateAlerts().catch(err => console.error('[ALERT CHECK ERROR]', err));
   db.ensureIndexes()
     .then(() => console.log('[db] indexes ready'))
+    .then(() => db.syncAllCleanerAccounts())
+    .then(n => console.log(`[db] cleaner contacts synced for ${n} cleaner account(s)`))
     .catch(err => console.error('[db] could not create indexes:', err.message));
   app.listen(PORT, () => console.log(`Sedrion server running on http://localhost:${PORT}`));
 }

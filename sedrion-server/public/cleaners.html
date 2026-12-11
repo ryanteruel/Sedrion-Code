@@ -12,6 +12,8 @@
     th,td { text-align:left; padding:.7rem; border-bottom:1px solid var(--line); }
     th { background:#e5eceb; }
     .actions { display:flex; gap:.4rem; flex-wrap:wrap; }
+    .row-actions { display:flex; gap:.4rem; flex-wrap:nowrap; align-items:center; }
+    .row-actions .btn { min-width:84px; text-align:center; justify-content:center; padding-left:.7rem; padding-right:.7rem; white-space:nowrap; }
     .form-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.8rem; }
     @media(max-width:700px) { .form-grid { grid-template-columns:1fr; } }
   </style>
@@ -50,8 +52,8 @@
     <section class="panel table-wrap">
       <h2>Saved contacts</h2>
       <table>
-        <thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Sees jobs in app?</th><th>Actions</th></tr></thead>
-        <tbody id="cleaner-rows"><tr><td colspan="5">Loading contacts…</td></tr></tbody>
+        <thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Actions</th></tr></thead>
+        <tbody id="cleaner-rows"><tr><td colspan="4">Loading contacts…</td></tr></tbody>
       </table>
     </section>
   </main>
@@ -63,9 +65,10 @@
     async function loadAccountsPicker() {
       try {
         const users = await j('/api/users');
-        accounts = users.filter(u => u.is_active !== false);
+        // Only cleaner accounts can be added as cleaner contacts.
+        accounts = users.filter(u => u.is_active !== false && u.role === 'cleaner');
         const picker = $('account-picker');
-        picker.innerHTML = '<option value="">— Select an account to auto-fill Name &amp; Email —</option>' +
+        picker.innerHTML = '<option value="">— Select a cleaner account to auto-fill Name &amp; Email —</option>' +
           accounts.map(u => {
             const email = u.email || (u.username && u.username.includes('@') ? u.username : '');
             const label = `${u.full_name || u.username} (${u.role})${email ? ` · ${email}` : ''}`;
@@ -105,13 +108,12 @@
             : `<span class="mute" title="Assignments are still emailed/texted, but won't appear in the app. Use the same email as their account.">No login linked</span>`;
           return `<tr>
           <td>${esc(cleaner.name)}</td><td>${esc(cleaner.phone || '—')}</td><td>${esc(cleaner.email || '—')}</td>
-          <td>${linked}</td>
-          <td><div class="actions">
+          <td><div class="row-actions">
             <button class="btn alt" type="button" onclick="editCleaner('${esc(cleaner.cleaner_id)}')">Edit</button>
             <button class="btn alt" type="button" onclick="removeCleaner('${esc(cleaner.cleaner_id)}')">Remove</button>
           </div></td>
         </tr>`;
-        }).join('') || '<tr><td colspan="5">No cleaner contacts yet.</td></tr>';
+        }).join('') || '<tr><td colspan="4">No cleaner contacts yet.</td></tr>';
       } catch (error) {
         $('error').textContent = error.message;
       }
@@ -178,7 +180,7 @@
     (async () => {
       const user = await who();
       if (user.role !== 'admin') return location.replace('/dashboard.html');
-      await loadAccountsPicker();   // accounts first, so the "Sees jobs in app?" column can match them
+      await loadAccountsPicker();
       await loadCleaners();
     })();
   </script>

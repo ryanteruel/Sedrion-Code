@@ -113,10 +113,8 @@ function predictionMethodName(prediction) {
   if (model === 'physics') return 'Physics estimate';
   return '';
 }
-const predictionMethodText = prediction => {
-  const name = predictionMethodName(prediction);
-  return name ? ' · ' + name : '';
-};
+// The method is no longer shown after the forecast text (it stays in the dashboard tooltip).
+const predictionMethodText = () => '';
 
 function relativeTime(value) {
   if (!value) return 'Unknown';
