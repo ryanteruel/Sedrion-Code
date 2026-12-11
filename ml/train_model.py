@@ -185,6 +185,36 @@ def cross_validate(df):
     return pd.concat(out, ignore_index=True)
 
 
+WITHIN_MIN = 30   # a prediction "hits" if it is within this many minutes of the real time-to-full
+
+
+def metrics_table(cv, methods):
+    """MAE, RMSE, R2, MAPE / accuracy % and hit rate for each method, over all held-out rows."""
+    y = cv["true_hours"].to_numpy(dtype=float)
+    rows = {}
+    for name, col in methods.items():
+        p = cv[col].to_numpy(dtype=float)
+        err = p - y
+        mae = float(np.mean(np.abs(err)))
+        rmse = float(np.sqrt(np.mean(err ** 2)))
+        ss_res = float(np.sum(err ** 2))
+        ss_tot = float(np.sum((y - y.mean()) ** 2))
+        r2 = 1 - ss_res / ss_tot if ss_tot > 0 else float("nan")
+        # MAPE skips rows whose true time is almost zero (bucket already about full), which would blow up the %
+        mask = y > 0.25
+        mape = float(np.mean(np.abs(err[mask]) / y[mask]) * 100) if mask.any() else float("nan")
+        hit = float(np.mean(np.abs(err) <= WITHIN_MIN / 60) * 100)
+        rows[name] = {
+            "MAE (h)": round(mae, 3),
+            "RMSE (h)": round(rmse, 3),
+            "R2": round(r2, 3),
+            "MAPE (%)": round(mape, 1),
+            "Accuracy (%) = 100 - MAPE": round(max(0.0, 100 - mape), 1) if mape == mape else float("nan"),
+            f"Within +/-{WITHIN_MIN} min (%)": round(hit, 1),
+        }
+    return pd.DataFrame(rows).T
+
+
 def report(cv):
     methods = {"Physics only": "pred_physics", "RF only (raw hours)": "pred_rf_only", "HYBRID": "pred_hybrid"}
     for col in methods.values():
@@ -200,6 +230,9 @@ def report(cv):
             summary.loc[label] = [sub[f"err_{col}"].mean() for col in methods.values()]
     print(summary.round(3).to_string())
 
+    print("\n=== Accuracy metrics on held-out cycles (all rows) ===")
+    print(metrics_table(cv, methods).to_string())
+
     print("\n=== Per cycle (MAE in hours) ===")
     per = cv.groupby("cycle_id").agg(
         full_after_h=("cycle_full_h", "first"),
@@ -211,6 +244,7 @@ def report(cv):
 
     REPORTS_DIR.mkdir(exist_ok=True)
     summary.to_csv(REPORTS_DIR / "cv_summary.csv")
+    metrics_table(cv, methods).to_csv(REPORTS_DIR / "cv_metrics.csv")
     per.to_csv(REPORTS_DIR / "cv_per_cycle.csv")
     cv.to_csv(REPORTS_DIR / "cv_rows.csv", index=False)
     print(f"\nSaved tables to {REPORTS_DIR}")
@@ -286,4 +320,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main()
