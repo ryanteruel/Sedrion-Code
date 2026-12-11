@@ -35,7 +35,7 @@ import sedrion_db
 warnings.filterwarnings("ignore", message="pandas only supports SQLAlchemy")
 
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "sedrion_hybrid.joblib"
-LOOP_EVERY_MIN = 5
+LOOP_EVERY_MIN = 0.1
 STALE_MIN = max(10.0, 3 * F.SAMPLE_INTERVAL_S / 60.0)   # newest reading older than this = node offline
 
 METHOD_HYBRID = "hybrid_rf"
