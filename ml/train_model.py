@@ -189,7 +189,7 @@ WITHIN_MIN = 30   # a prediction "hits" if it is within this many minutes of the
 
 
 def metrics_table(cv, methods):
-    """MAE, RMSE, R2, MAPE / accuracy % and hit rate for each method, over all held-out rows."""
+    """MAE, RMSE, R2, sMAPE / accuracy % and hit rate for each method, over all held-out rows."""
     y = cv["true_hours"].to_numpy(dtype=float)
     rows = {}
     for name, col in methods.items():
@@ -200,16 +200,18 @@ def metrics_table(cv, methods):
         ss_res = float(np.sum(err ** 2))
         ss_tot = float(np.sum((y - y.mean()) ** 2))
         r2 = 1 - ss_res / ss_tot if ss_tot > 0 else float("nan")
-        # MAPE skips rows whose true time is almost zero (bucket already about full), which would blow up the %
-        mask = y > 0.25
-        mape = float(np.mean(np.abs(err[mask]) / y[mask]) * 100) if mask.any() else float("nan")
+        # sMAPE (symmetric MAPE): |error| / ((|predicted| + |actual|) / 2). Unlike plain MAPE it stays
+        # within 0-200% and does not explode when the true time-to-full is near zero (bucket almost full).
+        denom = (np.abs(p) + np.abs(y)) / 2
+        ok = denom > 1e-9
+        smape = float(np.mean(np.abs(err[ok]) / denom[ok]) * 100) if ok.any() else float("nan")
         hit = float(np.mean(np.abs(err) <= WITHIN_MIN / 60) * 100)
         rows[name] = {
             "MAE (h)": round(mae, 3),
             "RMSE (h)": round(rmse, 3),
             "R2": round(r2, 3),
-            "MAPE (%)": round(mape, 1),
-            "Accuracy (%) = 100 - MAPE": round(max(0.0, 100 - mape), 1) if mape == mape else float("nan"),
+            "sMAPE (%)": round(smape, 1),
+            "Accuracy (%) = 100 - sMAPE": round(max(0.0, 100 - smape), 1) if smape == smape else float("nan"),
             f"Within +/-{WITHIN_MIN} min (%)": round(hit, 1),
         }
     return pd.DataFrame(rows).T
