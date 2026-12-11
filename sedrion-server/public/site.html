@@ -1347,12 +1347,18 @@
       `;
     }
 
+    let assigning = false;
     async function confirmAssign() {
-      if (!selectedCleanerId) return;
+      if (!selectedCleanerId || assigning) return;   // ignore clicks while a request is in progress
+      assigning = true;
+      const btn = document.activeElement && document.activeElement.tagName === 'BUTTON' ? document.activeElement : null;
+      if (btn) { btn.disabled = true; btn.dataset.label = btn.textContent; btn.textContent = 'Assigning…'; }
       try {
         const result = await j(B + '/cleaner-assignments', { cleanerId: selectedCleanerId });
         const u = allCleaners.find(x => x.cleaner_id === selectedCleanerId);
-        toast(result.delivery === 'failed'
+        toast(result.duplicate
+          ? `${u?.name || 'This cleaner'} was already assigned to this site just now.`
+          : result.delivery === 'failed'
           ? result.notificationError
           : result.delivery === 'unavailable'
             ? `Assigned to ${u?.name || 'cleaner'}, but add SMTP or Twilio settings to send a notification.`
@@ -1361,6 +1367,9 @@
         await refresh();
       } catch (x) {
         toast(x.message);
+      } finally {
+        assigning = false;
+        if (btn) { btn.disabled = false; btn.textContent = btn.dataset.label || btn.textContent; }
       }
     }
 

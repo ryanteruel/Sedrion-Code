@@ -817,6 +817,18 @@ async function deleteCleaner(cleanerId) {
   return result.rowCount > 0;
 }
 
+// The same cleaner assigned to the same site within the last `seconds` (e.g. a double click).
+async function getRecentAssignment(siteId, cleanerId, seconds = 120) {
+  const result = await pool.query(
+    `SELECT * FROM site_cleaner_assignments
+     WHERE site_id = $1 AND cleaner_id = $2 AND completed_at IS NULL
+       AND assigned_at >= NOW() - make_interval(secs => $3)
+     ORDER BY assigned_at DESC LIMIT 1`,
+    [siteId, cleanerId, seconds]
+  );
+  return result.rows[0] || null;
+}
+
 async function assignCleaner({ siteId, cleanerId, assignedBy }) {
   const result = await pool.query(
     `WITH chosen AS (
@@ -964,7 +976,7 @@ module.exports = {
   insertClearEvent, getLastClearForSite, getSiteClearHistory, getSiteActivity, addSiteNote,
   getLatestPredictionForSite,
   createAssignment, getPendingAssignmentsForUser, completeAssignment,
-  listCleaners, isAssignableCleaner, syncAllCleanerAccounts, getCleanerById, createCleaner, updateCleaner, deleteCleaner, assignCleaner,
+  listCleaners, isAssignableCleaner, getRecentAssignment, syncAllCleanerAccounts, getCleanerById, createCleaner, updateCleaner, deleteCleaner, assignCleaner,
   getSiteReports, getDashboardSettings, updateDashboardSettings,
   getAlertCandidates, claimAlert, clearAlertState,
 };

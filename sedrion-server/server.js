@@ -1120,6 +1120,8 @@ async function start() {
     }
   });
 
+  // Site+cleaner pairs whose assignment request is in progress (stops simultaneous double clicks).
+  const assignLocks = new Set();
   app.post('/api/sites/:siteId/cleaner-assignments', auth.requireRole('admin', 'employee'), async (req, res) => {
     const cleanerId = Number(req.body.cleanerId);
     if (!Number.isInteger(cleanerId) || cleanerId < 1) {
@@ -1132,6 +1134,18 @@ async function start() {
       if (!cleaner) return res.status(404).json({ error: 'Cleaner not found.' });
       if (!(await db.isAssignableCleaner(cleanerId))) {
         return res.status(400).json({ error: `${cleaner.name}'s account is no longer a cleaner, so they can't be assigned.` });
+      }
+      // Ignore repeat clicks: the same cleaner on the same site within 2 minutes is not
+      // assigned (or notified) again. The lock also stops two clicks arriving at once.
+      const lockKey = `${site.site_id}:${cleanerId}`;
+      if (assignLocks.has(lockKey)) {
+        return res.status(409).json({ error: `${cleaner.name} is already being assigned to this site.` });
+      }
+      assignLocks.add(lockKey);
+      try {
+      const recent = await db.getRecentAssignment(site.site_id, cleanerId, 120);
+      if (recent) {
+        return res.status(200).json({ assignment: recent, duplicate: true, delivery: 'duplicate', notificationError: null });
       }
       const assignment = await db.assignCleaner({
         siteId: site.site_id,
@@ -1184,6 +1198,9 @@ async function start() {
         console.warn(`[ASSIGNMENT NOTIFICATION SKIPPED] No configured delivery channel for cleaner ${cleaner.cleaner_id}`);
       }
       res.status(201).json({ assignment, delivery, notificationError });
+      } finally {
+        assignLocks.delete(lockKey);
+      }
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'Failed to assign cleaner.' });
